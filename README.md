@@ -56,3 +56,11 @@ Buat repository baru, upload semua isi folder (termasuk .github/workflows/pages.
 
 ## 6. Cakupan versi awal
 Dashboard, proyek, tahapan kategori, revisi, dokumen versi, QA/checklist, daftar deadline, client, tagihan, pesan, laporan ringkas, log dan tema. Belum mencakup notifikasi otomatis, akun dari dalam admin, invoice PDF khusus (tersedia cetak halaman), pemulihan file, backup otomatis, export Excel, integrasi payment gateway, dan fitur analitik lanjutan. Aplikasi ini merupakan starter MVP, bukan layanan yang telah dideploy atau diaudit secara independen.
+
+## 7. Pembaruan menu dan Kelola Proyek
+- Jika database sudah berjalan, jalankan hanya `supabase/migration_project_management.sql` di SQL Editor sebelum memperbarui GitHub Pages. Untuk database baru, gunakan `supabase/schema.sql` lengkap.
+- Pertahankan config.js produksi ketika mengganti file aplikasi.
+- Admin: Proyek > Kelola Proyek > Edit untuk mengganti nama, deskripsi, PIC admin, prioritas dan deadline tanpa mengubah kontrak/invoice. Arsipkan dari daftar, pulihkan melalui Proyek > Arsip Proyek. Arsip merupakan pengelompokan, bukan penghapusan atau penguncian pembayaran.
+- Client: Proyek Saya > My Projects / Progress Tracking / Arsip Saya. Klien hanya melihat proyek sendiri; tidak dapat mengedit atau mengarsip.
+- PIC tampil sebagai nama bagi admin; pada client, kebijakan profil lama dapat menyembunyikan nama PIC (ditampilkan sebagai —).
+- Uji demo: buat proyek, ubah nama sebelum pembayaran, arsipkan, pulihkan, refresh, lalu masuk sebagai client dan cek visibilitas.
