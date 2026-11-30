@@ -44,3 +44,9 @@ input[type=file]{max-width:100%;overflow:hidden}.dark .login{background:#191a29}
 .login{padding:12px}.login .card{padding:20px}.row{flex-wrap:wrap}
 }
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important}}
+.workflow-panel{margin-bottom:20px;padding:16px;border:1px solid var(--line);border-radius:18px}
+.workflow-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,140px),1fr));gap:10px;margin-top:12px}
+.workflow-step{display:flex;align-items:center;gap:8px;padding:12px;border:1px solid var(--line);border-radius:12px;font-weight:600;overflow-wrap:anywhere}
+.workflow-step span{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:50%;background:var(--line)}
+.workflow-step.done span{background:#e1f7ec;color:#16814b}
+.stage-checklist{margin:16px 0;padding:16px;border:1px solid var(--line);border-radius:18px}.stage-items{display:grid;gap:8px;margin:12px 0}.stage-item{display:flex;align-items:center;gap:12px;padding:12px;border:1px solid var(--line);border-radius:12px;min-height:52px;cursor:pointer}.stage-item input{width:21px;height:21px;flex:none;accent-color:#16814b;margin:0}.stage-item small{display:block;color:var(--muted);margin-top:4px}.stage-item.done{border-color:#82c9a5}.stage-item:has(input:disabled){cursor:default}.stage-item span{min-width:0;overflow-wrap:anywhere}

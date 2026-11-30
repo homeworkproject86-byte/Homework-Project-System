@@ -81,3 +81,16 @@ Dashboard, proyek, tahapan kategori, revisi, dokumen versi, QA/checklist, daftar
 
 ## Revisi pembayaran & multi-device
 Untuk database yang sudah berjalan, jalankan `supabase/migration_payment_workflow.sql` melalui SQL Editor Supabase sebelum mengunggah revisi. Jangan menjalankan ulang schema.sql pada database eksisting. Pertahankan config.js produksi (URL dan anon key). Admin maupun client dapat mengunggah bukti JPG/PNG/WEBP/PDF maksimal 25 MB untuk tagihan aktif. Admin kemudian memilih Centang lunas, mencentang konfirmasi setelah mengecek transaksi, dan menyimpan. Client tidak dapat memverifikasi. Bukti tersimpan di bucket privat. Pembayaran terverifikasi tidak dapat diubah; pelunasan aktif saat proyek siap diserahkan. Untuk pengguna baru gunakan schema.sql terbaru. Aplikasi tidak mengubah data lama secara otomatis.
+
+## Workflow terstruktur
+Database aktif: jalankan migration_project_management.sql dan migration_client_accounts.sql bila belum diterapkan, lalu migration_payment_workflow.sql dan migration_structured_workflow.sql. Jangan jalankan schema.sql pada database aktif.
+1. Admin membuat proyek; tagihan awal otomatis (publikasi 100%, layanan lain 60%).
+2. Admin/client upload bukti; admin verifikasi. Setelah verifikasi admin pilih In Progress.
+3. Update progres, tahapan, dokumen; lanjut Internal Review. Buat checklist QA pada tab Tasks & QA, selesaikan semua checklist QA dan upload dokumen final.
+4. Setelah progres 100% pilih Ready for Delivery. Tagihan pelunasan 40% aktif bila ada.
+5. Verifikasi pelunasan. Client dapat mengakses dokumen final; admin pilih Completed.
+6. On Hold untuk penundaan, Cancelled untuk pembatalan. Status Completed dan Cancelled terkunci untuk progres. Arsip tidak menghapus riwayat. Pulihkan sebelum melanjutkan.
+Proyek lama tidak dimigrasikan statusnya secara otomatis; untuk proyek lama Ready for Delivery yang belum memiliki QA, lengkapi QA sebelum menyelesaikan.
+
+## Checklist tahapan proyek
+Untuk database yang sudah memakai structured workflow, jalankan supabase/migration_project_checklist.sql. Untuk versi lama jalankan migrasi sebelumnya dahulu. Checklist berurutan dihitung otomatis berdasarkan jumlah tahapan kategori; hanya Admin setelah pembayaran awal terverifikasi serta status In Progress/Internal Review yang dapat mengubah. Client melihat progress saja. Koreksi dengan menghapus centang dari tahapan terakhir. Status Ready for Delivery dan Completed mengharuskan checklist 100%, QA dan dokumen final. Proyek lama tidak otomatis dianggap sudah menyelesaikan tahapan: progres lama tetap tercatat sampai admin mulai checklist aktual. Jika proyek lama berstatus Ready for Delivery, kembalikan ke Internal Review untuk mengisi checklist. Proyek Completed lama tetap terkunci.
