@@ -1,0 +1,58 @@
+# HWP System — Academic Workspace
+Aplikasi web statis responsif, Bubble UI, dua role (Admin/Client), Supabase Auth + PostgreSQL + Storage. Tidak memerlukan build tool. Layanan konsultasi, pendampingan akademik, editing dan publikasi yang sah; keputusan publikasi tetap bergantung jurnal, karya dan data penelitian tetap tanggung jawab penulis.
+
+## 1. Demo lokal
+Ekstrak ZIP. Jalankan `python -m http.server 8080` dari folder proyek, buka http://localhost:8080. Pilih Demo Admin atau Client. Data contoh lokal tersimpan di browser; isi berkas tidak disimpan. Jangan gunakan demo untuk data pribadi nyata.
+
+## 2. Setup Supabase
+1. Buat project Supabase baru. Jalankan seluruh `supabase/schema.sql` satu kali di SQL Editor. Jangan menjalankannya di database produksi yang sudah memiliki tabel serupa.
+2. Authentication > Users: buat dua akun (admin dan client), konfirmasi akun sesuai pengaturan Auth. Trigger SQL membuat profil client otomatis.
+3. Promosikan akun admin melalui SQL Editor (ganti email dengan email admin yang benar):
+   ```sql
+   update public.profiles set role = 'admin' where email = 'EMAIL_ADMIN_ANDA';
+   ```
+4. Nonaktifkan pendaftaran publik jika akun hanya diundang oleh admin. Untuk saat ini penambahan akun dilakukan melalui Supabase Dashboard, bukan aplikasi.
+5. Di Project Settings / API, salin Project URL dan public anon/publishable key. Edit config.js:
+   ```js
+   window.CONFIG = {
+     url: "https://PROJECT_REF.supabase.co",
+     key: "PUBLIC_ANON_KEY",
+     paymentInfo: "Bank ... | No. rekening ... | a.n. ..."
+   };
+   ```
+   Jangan menggunakan service_role, secret key, password database, atau token pribadi di frontend.
+6. Periksa bucket academic-private tetap private. Sesuaikan batas ukuran storage di Supabase jika diperlukan (aplikasi membatasi file 25 MB).
+7. Uji akun admin dan client terpisah sebelum data nyata dimasukkan. Jika sesi kedaluwarsa, keluar dan login ulang.
+
+## 3. GitHub Pages
+Buat repository baru, upload semua isi folder (termasuk .github/workflows/pages.yml) ke branch main. Pada Settings > Pages, pilih Source: GitHub Actions. Workflow otomatis hanya menerbitkan index.html, app.js, style.css, config.js. URL akan diberikan GitHub Pages. Alternatif: publish root branch main (SQL/README akan menjadi publik juga, jadi disarankan workflow). Tambahkan URL Pages ke Auth URL Configuration jika nanti memakai redirect Auth.
+
+## 4. Alur pembayaran dan file
+- Publikasi 100% di muka; pendampingan dan revisi DP 60%, pelunasan 40%.
+- Admin membuat proyek dengan nilai layanan; invoice dibuat otomatis oleh trigger database.
+- Client membuka proyek > Payments > Upload bukti. Admin memeriksa transfer aktual sebelum menekan Verifikasi.
+- Setelah awal terverifikasi, Admin dapat mengubah progres dan tahapan, mengelola QA/tugas dan mengunggah hasil.
+- Admin mengunggah hasil utuh sebagai jenis **final**, bukan shared. Setelah benar-benar siap, ubah status menjadi Ready for Delivery. Invoice akhir aktif. Setelah pelunasan verified, dokumen final terlihat oleh client.
+- Dokumen source dan shared tidak ditahan. Internal tidak terlihat oleh client. Client tidak dapat mengubah status pembayaran sendiri.
+- Complete membutuhkan 100% progress, pembayaran verified penuh, dan satu dokumen final.
+- Status LOA, accepted, dan published harus berdasarkan bukti aktual.
+- Nominal dibulatkan ke atas untuk DP rupiah utuh; nilai kontrak terkunci.
+- File disimpan dalam bucket private; URL unduhan berlaku 60 detik. Jangan membagikan tautan unduhan.
+- Revisi yang ditagih terpisah dibuat sebagai proyek kategori revisi dengan invoice mandiri.
+
+## 5. Checklist pengujian live
+- Login kedua akun. Buat proyek publikasi dan revisi, pastikan invoice 100% / 60-40 benar.
+- Coba update proyek sebelum pembayaran awal dan pastikan ditolak.
+- Upload bukti dari client, verifikasi dari admin, update status.
+- Upload dokumen final, ubah status Ready for Delivery; pastikan final tidak muncul pada client sebelum pelunasan.
+- Verifikasi pelunasan, pastikan dokumen final dapat diunduh.
+- Buat client kedua: pastikan proyek, file, invoice dan pesan client lain tidak terlihat.
+- Uji file source, shared, internal dan final.
+- Uji penolakan bukti transfer dan unggah ulang.
+- Uji tampilan mobile dan desktop.
+- Pastikan pengguna client tidak memiliki hak update proyek dan verifikasi pembayaran.
+- Periksa audit log setelah perubahan proyek, pembayaran dan penambahan dokumen.
+- Lakukan pengujian dengan data non-sensitif terlebih dahulu. Skema belum diuji ke instance Supabase aktual.
+
+## 6. Cakupan versi awal
+Dashboard, proyek, tahapan kategori, revisi, dokumen versi, QA/checklist, daftar deadline, client, tagihan, pesan, laporan ringkas, log dan tema. Belum mencakup notifikasi otomatis, akun dari dalam admin, invoice PDF khusus (tersedia cetak halaman), pemulihan file, backup otomatis, export Excel, integrasi payment gateway, dan fitur analitik lanjutan. Aplikasi ini merupakan starter MVP, bukan layanan yang telah dideploy atau diaudit secara independen.
