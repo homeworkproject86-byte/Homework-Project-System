@@ -1,0 +1,2 @@
+[functions.manage-clients]
+verify_jwt = false

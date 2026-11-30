@@ -64,3 +64,17 @@ Dashboard, proyek, tahapan kategori, revisi, dokumen versi, QA/checklist, daftar
 - Client: Proyek Saya > My Projects / Progress Tracking / Arsip Saya. Klien hanya melihat proyek sendiri; tidak dapat mengedit atau mengarsip.
 - PIC tampil sebagai nama bagi admin; pada client, kebijakan profil lama dapat menyembunyikan nama PIC (ditampilkan sebagai —).
 - Uji demo: buat proyek, ubah nama sebelum pembayaran, arsipkan, pulihkan, refresh, lalu masuk sebagai client dan cek visibilitas.
+
+## 8. Tambah Client dari aplikasi
+1. Database lama: jalankan `supabase/migration_client_accounts.sql` setelah migrasi proyek. Database baru: sudah termasuk di schema.sql.
+2. Deploy Edge Function dari root repository dengan Supabase CLI:
+   ```bash
+   supabase login
+   supabase link --project-ref PROJECT_REF
+   supabase functions deploy manage-clients --no-verify-jwt
+   ```
+   Alternatif: Dashboard > Edge Functions > Deploy new function > Editor, nama `manage-clients`, salin isi `supabase/functions/manage-clients/index.ts`, nonaktifkan pemeriksaan JWT gateway. Fungsi sendiri memvalidasi token dan role Admin sebelum pembuatan akun. Login username memang memerlukan endpoint publik. Secrets bawaan Supabase URL, ANON KEY, SERVICE ROLE KEY digunakan hanya di server.
+3. Deploy frontend terbaru ke GitHub Pages (jangan menimpa config.js produksi).
+4. Admin > Bisnis > Clients > + Tambah Client. Isi nama, username unik, email valid, password awal dan konfirmasi. Akun langsung dibuat dengan role Client. Email dikonfirmasi oleh Admin saat pembuatan; pastikan alamat benar dan milik client. Serahkan password awal secara privat. Client dapat login dengan username atau email; akun lama tetap login dengan email.
+5. Demo dapat menambahkan profil untuk penugasan proyek; password tidak disimpan dan tidak digunakan untuk autentikasi demo.
+6. Uji akun baru, duplikasi username, login email/username, dan penolakan pembuatan akun oleh client. Jangan menyimpan service role key di frontend. Jika banyak percobaan login, Supabase Auth dapat membatasi permintaan melalui fungsi; gunakan email login bila perlu.
