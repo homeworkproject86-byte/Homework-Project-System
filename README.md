@@ -104,3 +104,9 @@ Jalankan migration_client_portal.sql setelah migration_client_invoice.sql. Janga
 
 ## Dokumen untuk ditinjau Client
 Jalankan migration_document_review.sql pada database yang sudah menggunakan versi Client Portal. Admin membuka Kelola Proyek, lalu Kirim dokumen / link (tersedia setelah pembayaran awal valid, selama proyek belum diarsipkan/selesai/dibatalkan). Isi judul, catatan, dan tepat satu sumber file privat (maks. 25 MB) atau URL HTTPS. Client membuka detail proyek > Overview > Dokumen untuk ditinjau, atau Documents. Link eksternal harus diberikan izin akses kepada client secara terpisah di penyedia link. Dokumen review menggunakan jenis shared; dokumen final tetap terkunci hingga pelunasan. Dokumen lama tidak dihapus.
+
+## Kuitansi pembayaran
+Invoice belum terverifikasi menampilkan nominal tagihan dan instruksi pembayaran. Invoice terverifikasi menjadi kuitansi; jika seluruh biaya proyek sudah terbayar, label LUNAS ditampilkan, tanpa instruksi transfer. DP terverifikasi tetapi masih memiliki saldo menggunakan label TER­VERIFIKASI — DP. Tidak ada migrasi database tambahan.
+
+## DP 50% / 60% dan file akhir terkunci
+Database yang sudah memakai versi Document Review: jalankan migration_payment_plans.sql. Tidak mengubah invoice atau status pembayaran lama. Pilihan baru DP 50% + 50%, DP 60% + 40% dan penuh 100%. Pembulatan rupiah ke atas pada DP, sisa = total - DP. Skema hanya bisa diubah sebelum bukti masuk. Setelah DP valid, admin dapat mengirim dokumen review berulang kali. Untuk file akhir gunakan Upload file final (bukan Kirim dokumen/link), selesaikan checklist dan QA, lalu set Ready for Delivery. Client melihat panel terkunci dan dapat upload bukti pelunasan. File akhir terbuka setelah admin memvalidasi bukti pelunasan, bukan saat bukti diunggah. Penyimpanan tetap privat, akses final dilindungi kebijakan database dan storage. Jangan membagikan tautan final lewat dokumen review.
