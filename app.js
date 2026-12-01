@@ -81,9 +81,43 @@ function stageChecklist(p){
 }
 function deliveryReady(p){return ['Ready for Delivery','Completed'].includes(p.status)}
 function checklistFinished(p){const n=(stages[p.category]||[]).length;return n>0&&p.completed_steps===n&&Number(p.progress)===100}
+function deliveryRequirements(p){
+ const qa = items('tasks',p.id).filter(task=>task.kind==='qa');
+ return {
+  initialPaid: paid(p.id),
+  checklistDone: checklistFinished(p),
+  qaDone: qa.length > 0 && qa.every(task=>task.done),
+  qaCount: qa.length,
+  hasFinalFile: items('documents',p.id).some(doc=>doc.kind==='final')
+ };
+}
 function canMarkReady(p){
- const qa=items('tasks',p.id).filter(t=>t.kind==='qa');
- return admin()&&!p.archived_at&&['In Progress','Internal Review'].includes(p.status)&&paid(p.id)&&checklistFinished(p)&&qa.length>0&&qa.every(t=>t.done)&&items('documents',p.id).some(d=>d.kind==='final');
+ if(!admin() || !p || p.archived_at || !['In Progress','Internal Review'].includes(p.status)) return false;
+ const checks = deliveryRequirements(p);
+ return checks.initialPaid && checks.checklistDone && checks.qaDone && checks.hasFinalFile;
+}
+function adminHandoverStatus(p){
+ if(p.status==='Completed') return '<p class="notice">Proyek selesai. File final dapat diakses Client.</p>';
+ if(deliveryReady(p)){
+  const message = paid(p.id,true)
+   ? 'File final siap diserahkan. Pelunasan terverifikasi dan akses Client terbuka.'
+   : 'File final siap diserahkan. Pengingat pelunasan tampil untuk Client. Akses file terbuka setelah pelunasan terverifikasi.';
+  return '<p class="notice">'+esc(message)+'</p>';
+ }
+ if(p.archived_at || !['In Progress','Internal Review'].includes(p.status)) return '';
+ const checks = deliveryRequirements(p);
+ if(canMarkReady(p)){
+  return '<div class="notice">File final sudah terunggah. Tandai Siap Diserahkan untuk mengaktifkan pengingat pelunasan atau membuka akses jika Client sudah lunas.</div>'
+   + '<div class="toolbar">'+button('Tandai Siap Diserahkan','mark-ready:'+p.id,true)+'</div>';
+ }
+ const missing=[];
+ if(!checks.hasFinalFile) missing.push('Unggah file final.');
+ if(!checks.checklistDone) missing.push('Selesaikan checklist tahapan hingga 100%.');
+ if(!checks.initialPaid) missing.push('Verifikasi pembayaran awal.');
+ if(!checks.qaDone) missing.push(checks.qaCount ? 'Selesaikan seluruh item QA.' : 'Tambahkan item QA dan centang selesai setelah pemeriksaan.');
+ const message = checks.hasFinalFile ? 'File final sudah terunggah. Selesaikan syarat berikut sebelum menandai Siap Diserahkan.' : 'Syarat untuk menandai Siap Diserahkan';
+ return '<div class="notice"><strong>'+message+'</strong><ul>'+missing.map(label=>'<li>'+esc(label)+'</li>').join('')+'</ul></div>'
+   + (!checks.qaDone && checks.initialPaid ? '<div class="toolbar">'+button('Buka Tasks & QA','delivery-qa:'+p.id)+'</div>' : '');
 }
 function settlementReminder(p){
  if(admin()||p.archived_at||!deliveryReady(p)||paid(p.id,true))return '';
@@ -99,7 +133,7 @@ function workflowPanel(p){
  const workDone=initial&&(finished||ready), qaDone=initial&&ready;
  const steps=[['Pembayaran awal',initial],['Pengerjaan & review',workDone],['QA & dokumen final',qaDone],['Pelunasan',full],['Penyerahan',p.status==='Completed']];
  const next=p.archived_at?'Proyek diarsipkan.':p.status==='Cancelled'?'Proyek dibatalkan.':p.status==='Completed'?'Proyek selesai.':p.status==='On Hold'?'Proyek ditunda; hubungi Admin.':!initial?'Pembayaran awal menunggu verifikasi.':p.status==='Awaiting Payment'?'Pembayaran awal valid; menunggu Admin memulai pengerjaan.':ready&&!full?'File akhir siap diserahkan. Menunggu pelunasan terverifikasi.':ready?'Pembayaran lunas; file akhir dapat diakses.':finished?(admin()?'Checklist selesai. Pastikan QA selesai dan file final diunggah, lalu tandai Siap diserahkan.':'Pekerjaan 100%. Menunggu konfirmasi QA dan kesiapan file akhir oleh Admin.'):admin()?'Lanjutkan checklist pengerjaan dan review.':'Tim Homework Project sedang mengerjakan proyek Anda.';
- return '<section class="workflow-panel"><h3>Alur proyek</h3><div class="workflow-steps">'+steps.map(([label,done],i)=>'<div class="workflow-step '+(done?'done':'')+'"><span>'+(done?'✓':i+1)+'</span>'+esc(label)+'</div>').join('')+'</div><p class="notice">'+esc(next)+'</p>'+(canMarkReady(p)?'<div class="toolbar">'+button('✓ Tandai siap diserahkan','mark-ready:'+p.id,true)+'</div>':'')+'</section>';
+ return '<section class="workflow-panel"><h3>Alur proyek</h3><div class="workflow-steps">'+steps.map(([label,done],i)=>'<div class="workflow-step '+(done?'done':'')+'"><span>'+(done?'✓':i+1)+'</span>'+esc(label)+'</div>').join('')+'</div><p class="notice">'+esc(next)+'</p>'+'</section>';
 }
 const activeProjects=()=>projects().filter(p=>!p.archived_at);
 function listForPage(){const archived=['Arsip Proyek','Arsip Saya'].includes(page);return projects().filter(p=>Boolean(p.archived_at)===archived).filter(p=>page==='Publication'?p.category===cat[0]:page==='Skripsi'?p.category===cat[1]:true)}
@@ -201,6 +235,7 @@ function finalDeliveryPanel(p){
  let content;
  if(admin()){
   content = (files.map(documentRow).join('')||empty('Belum ada file final.'))
+   + adminHandoverStatus(p)
    + '<p class="muted">File final disimpan privat. Client dapat mengaksesnya setelah status siap diserahkan dan pembayaran lunas terverifikasi.</p>';
  }else if(unlocked){
   content = files.map(documentRow).join('')||empty('File final belum tersedia.');
@@ -244,11 +279,17 @@ async function action(a){let [k,...rest]=a.split(':'),id=rest.join(':'),p=projec
    if(live)await req('/functions/v1/manage-clients',{method:'POST',body:JSON.stringify({action:'reset_password',id,password:d.password})});
    else toast('Mode demo tidak menyimpan password.');
  });return;
-}if(k==='new-client'){if(!admin())throw Error('Hanya Admin yang berwenang.');modal('Tambah Client',input('name','Nama lengkap')+input('username','Username').replace('required','required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{2,39}" autocomplete="off"')+input('email','Email','email')+input('password','Password awal','password').replace('required','required minlength="8" maxlength="128" autocomplete="new-password"')+input('confirm','Konfirmasi password','password').replace('required','required minlength="8" maxlength="128" autocomplete="new-password"')+'<p class="muted">Username 3–40 karakter. Password minimal 8 karakter. Role otomatis Client.</p>',async d=>{const name=d.name.trim(),username=d.username.trim().toLowerCase(),email=d.email.trim().toLowerCase();if(!name||! /^[a-z0-9][a-z0-9_.-]{2,39}$/.test(username))throw Error('Nama dan username valid wajib diisi.');if(d.password.length<8||d.password.length>128||d.password!==d.confirm)throw Error('Password minimal 8 karakter dan konfirmasi harus sama.');if(db.profiles.some(x=>x.username===username||x.email.toLowerCase()===email))throw Error('Username atau email sudah digunakan.');if(live){await req('/functions/v1/manage-clients',{method:'POST',body:JSON.stringify({action:'create',name,username,email,password:d.password})});await load()}else{db.profiles.push({id:uuid(),name,username,email,role:'client'});save();await load()}});return}if(k==='project-info'){if(!p||p.archived_at)throw Error('Pulihkan proyek terlebih dahulu.');modal('Edit informasi proyek',infoFields(p),async d=>write('projects',normalizeInfo(d),id));return}if(k==='archive'||k==='restore'){if(!p)throw Error('Proyek tidak ditemukan.');modal(k==='archive'?'Arsipkan proyek?':'Pulihkan proyek?', '<p class="section">'+esc(p.title)+' — '+(k==='archive'?'Proyek disembunyikan dari daftar aktif. Pembayaran, dokumen, dan riwayat tidak dihapus.':'Proyek kembali ke daftar aktif.')+'</p>',async()=>write('projects',{archived_at:k==='archive'?new Date().toISOString():null},id));return}if(k==='project'){selected=id;tab='Overview';render();void refreshClientDelivery();return}if(k==='back'){selected=null;render();return}if(k==='new-project'){modal('Proyek baru',infoFields()+select('client_id','Client',db.profiles.filter(x=>x.role==='client').map(x=>[x.id,x.name]))+select('category','Jenis layanan',cat)+input('total','Nilai layanan (Rp)','number')+select('payment_mode','Skema pembayaran',[['dp50','DP 50% + pelunasan 50%'],['dp','DP 60% + pelunasan 40%'],['full','Bayar penuh 100%']],'dp')+area('notes','Catatan'),async d=>write('projects',{...normalizeInfo(d),total:Number(d.total),status:'Awaiting Payment',progress:0,completed_steps:0}));return}if(k==='mark-ready'){
+}if(k==='new-client'){if(!admin())throw Error('Hanya Admin yang berwenang.');modal('Tambah Client',input('name','Nama lengkap')+input('username','Username').replace('required','required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{2,39}" autocomplete="off"')+input('email','Email','email')+input('password','Password awal','password').replace('required','required minlength="8" maxlength="128" autocomplete="new-password"')+input('confirm','Konfirmasi password','password').replace('required','required minlength="8" maxlength="128" autocomplete="new-password"')+'<p class="muted">Username 3–40 karakter. Password minimal 8 karakter. Role otomatis Client.</p>',async d=>{const name=d.name.trim(),username=d.username.trim().toLowerCase(),email=d.email.trim().toLowerCase();if(!name||! /^[a-z0-9][a-z0-9_.-]{2,39}$/.test(username))throw Error('Nama dan username valid wajib diisi.');if(d.password.length<8||d.password.length>128||d.password!==d.confirm)throw Error('Password minimal 8 karakter dan konfirmasi harus sama.');if(db.profiles.some(x=>x.username===username||x.email.toLowerCase()===email))throw Error('Username atau email sudah digunakan.');if(live){await req('/functions/v1/manage-clients',{method:'POST',body:JSON.stringify({action:'create',name,username,email,password:d.password})});await load()}else{db.profiles.push({id:uuid(),name,username,email,role:'client'});save();await load()}});return}if(k==='project-info'){if(!p||p.archived_at)throw Error('Pulihkan proyek terlebih dahulu.');modal('Edit informasi proyek',infoFields(p),async d=>write('projects',normalizeInfo(d),id));return}if(k==='archive'||k==='restore'){if(!p)throw Error('Proyek tidak ditemukan.');modal(k==='archive'?'Arsipkan proyek?':'Pulihkan proyek?', '<p class="section">'+esc(p.title)+' — '+(k==='archive'?'Proyek disembunyikan dari daftar aktif. Pembayaran, dokumen, dan riwayat tidak dihapus.':'Proyek kembali ke daftar aktif.')+'</p>',async()=>write('projects',{archived_at:k==='archive'?new Date().toISOString():null},id));return}if(k==='project'){selected=id;tab='Overview';render();void refreshClientDelivery();return}if(k==='back'){selected=null;render();return}if(k==='new-project'){modal('Proyek baru',infoFields()+select('client_id','Client',db.profiles.filter(x=>x.role==='client').map(x=>[x.id,x.name]))+select('category','Jenis layanan',cat)+input('total','Nilai layanan (Rp)','number')+select('payment_mode','Skema pembayaran',[['dp50','DP 50% + pelunasan 50%'],['dp','DP 60% + pelunasan 40%'],['full','Bayar penuh 100%']],'dp')+area('notes','Catatan'),async d=>write('projects',{...normalizeInfo(d),total:Number(d.total),status:'Awaiting Payment',progress:0,completed_steps:0}));return}if(k==='delivery-qa'){
+ if(!admin()||!p)throw Error('Aksi ini hanya untuk Admin.');
+ selected=id;tab='Tasks & QA';render();return;
+}if(k==='mark-ready'){
  if(!canMarkReady(p))throw Error('Checklist 100%, QA selesai, dan file final wajib tersedia.');
  modal('Tandai siap diserahkan','<p class="section">Konfirmasi bahwa hasil QA dan file akhir sudah siap. Client akan melihat pengingat pelunasan; file akhir tetap terkunci sampai lunas.</p><label class="payment-check"><input type="checkbox" name="confirmed" value="yes" required> Saya memastikan file akhir sudah siap diserahkan.</label>',async d=>{
- if(d.confirmed!=='yes'||!canMarkReady(p))throw Error('Konfirmasi kesiapan wajib.');
- if(p.status==='In Progress')await write('projects',{status:'Internal Review'},id);
+ const current = projects().find(project=>project.id===id);
+ if(d.confirmed!=='yes')throw Error('Konfirmasi kesiapan wajib.');
+ if(deliveryReady(current||{}))return;
+ if(!canMarkReady(current))throw Error('Syarat serah terima berubah. Tutup dialog dan periksa status terbaru.');
+ if(current.status==='In Progress')await write('projects',{status:'Internal Review'},id);
  await write('projects',{status:'Ready for Delivery'},id);
  selected=id;tab='Overview';
  });return;
