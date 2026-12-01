@@ -94,7 +94,7 @@ function deliveryRequirements(p){
 function canMarkReady(p){
  if(!admin() || !p || p.archived_at || !['In Progress','Internal Review'].includes(p.status)) return false;
  const checks = deliveryRequirements(p);
- return checks.initialPaid && checks.checklistDone && checks.qaDone && checks.hasFinalFile;
+ return checks.initialPaid && checks.checklistDone && (checks.qaDone || checks.qaCount===0) && checks.hasFinalFile;
 }
 function adminHandoverStatus(p){
  if(p.status==='Completed') return '<p class="notice">Proyek selesai. File final dapat diakses Client.</p>';
@@ -114,10 +114,10 @@ function adminHandoverStatus(p){
  if(!checks.hasFinalFile) missing.push('Unggah file final.');
  if(!checks.checklistDone) missing.push('Selesaikan checklist tahapan hingga 100%.');
  if(!checks.initialPaid) missing.push('Verifikasi pembayaran awal.');
- if(!checks.qaDone) missing.push(checks.qaCount ? 'Selesaikan seluruh item QA.' : 'Tambahkan item QA dan centang selesai setelah pemeriksaan.');
+ if(checks.qaCount && !checks.qaDone) missing.push('Selesaikan seluruh item QA.');
  const message = checks.hasFinalFile ? 'File final sudah terunggah. Selesaikan syarat berikut sebelum menandai Siap Diserahkan.' : 'Syarat untuk menandai Siap Diserahkan';
  return '<div class="notice"><strong>'+message+'</strong><ul>'+missing.map(label=>'<li>'+esc(label)+'</li>').join('')+'</ul></div>'
-   + (!checks.qaDone && checks.initialPaid ? '<div class="toolbar">'+button('Buka Tasks & QA','delivery-qa:'+p.id)+'</div>' : '');
+   + (checks.qaCount && !checks.qaDone && checks.initialPaid ? '<div class="toolbar">'+button('Buka Tasks & QA','delivery-qa:'+p.id)+'</div>' : '');
 }
 function settlementReminder(p){
  if(admin()||p.archived_at||!deliveryReady(p)||paid(p.id,true))return '';
@@ -283,15 +283,34 @@ async function action(a){let [k,...rest]=a.split(':'),id=rest.join(':'),p=projec
  if(!admin()||!p)throw Error('Aksi ini hanya untuk Admin.');
  selected=id;tab='Tasks & QA';render();return;
 }if(k==='mark-ready'){
- if(!canMarkReady(p))throw Error('Checklist 100%, QA selesai, dan file final wajib tersedia.');
- modal('Tandai siap diserahkan','<p class="section">Konfirmasi bahwa hasil QA dan file akhir sudah siap. Client akan melihat pengingat pelunasan; file akhir tetap terkunci sampai lunas.</p><label class="payment-check"><input type="checkbox" name="confirmed" value="yes" required> Saya memastikan file akhir sudah siap diserahkan.</label>',async d=>{
- const current = projects().find(project=>project.id===id);
- if(d.confirmed!=='yes')throw Error('Konfirmasi kesiapan wajib.');
- if(deliveryReady(current||{}))return;
- if(!canMarkReady(current))throw Error('Syarat serah terima berubah. Tutup dialog dan periksa status terbaru.');
- if(current.status==='In Progress')await write('projects',{status:'Internal Review'},id);
- await write('projects',{status:'Ready for Delivery'},id);
- selected=id;tab='Overview';
+ if(!canMarkReady(p))throw Error('Periksa syarat serah terima di panel File akhir / final.');
+ const needsQaRecord = deliveryRequirements(p).qaCount===0;
+ const qaNote = needsQaRecord ? '<p class="muted">Konfirmasi ini juga mencatat pemeriksaan QA pada proyek.</p>' : '';
+ modal('Tandai Siap Diserahkan','<p class="section">Setelah disimpan, Client dapat melihat tagihan pelunasan atau mengakses file jika pembayaran sudah lunas.</p>'+qaNote+'<label class="payment-check"><input type="checkbox" name="confirmed" value="yes" required> Saya sudah memeriksa file final dan menyetujuinya untuk diserahkan.</label>',async d=>{
+  if(d.confirmed!=='yes')throw Error('Konfirmasi pemeriksaan file final wajib diisi.');
+  if(live){
+   let result;
+   try{
+    result = await req('/rest/v1/rpc/confirm_final_delivery',{
+     method:'POST',
+     body:JSON.stringify({project_id:id,qa_confirmed:true})
+    });
+   }catch(error){
+    if(/confirm_final_delivery|PGRST202/.test(error.message))throw Error('Fungsi serah terima belum terpasang. Jalankan migration_atomic_handover.sql di Supabase, lalu coba lagi.');
+    throw error;
+   }
+   if(!['Ready for Delivery','Completed'].includes(result))throw Error('Supabase belum mengonfirmasi perubahan status.');
+   await load();
+  }else{
+   const project = projects().find(row=>row.id===id);
+   if(!canMarkReady(project))throw Error('Syarat serah terima berubah. Periksa kembali panel File akhir / final.');
+   if(deliveryRequirements(project).qaCount===0){
+    db.tasks.push({id:uuid(),project_id:id,title:'Pemeriksaan file final dikonfirmasi saat serah terima',assignee:me.id,done:true,kind:'qa'});
+   }
+   project.status='Ready for Delivery';
+   save();
+  }
+  selected=id;tab='Overview';
  });return;
 }if(k==='edit-project'){if(!p||p.archived_at||['Completed','Cancelled'].includes(p.status))throw Error('Proyek tidak dapat diubah.');modal('Update progres',select('status','Status berikutnya',nextStatuses(p),p.status)+input('deadline','Deadline','date',p.deadline||'',false)+area('notes','Catatan',p.notes),async d=>{d.progress=p.progress;d.stage=p.stage||0;d.deadline=d.deadline||null;if(!nextStatuses(p).includes(d.status))throw Error('Perubahan status tidak sesuai alur.');if(!paid(id)&&(d.progress>0||d.stage>0))throw Error('Pembayaran awal belum terverifikasi.');if(['Ready for Delivery','Completed'].includes(d.status)){const qa=items('tasks',id).filter(t=>t.kind==='qa');if(p.completed_steps!==stages[p.category].length||d.progress!==100||!qa.length||qa.some(t=>!t.done)||!items('documents',id).some(x=>x.kind==='final'))throw Error('Progres 100%, checklist QA selesai dan dokumen final diperlukan.');}if(d.status==='Completed'&&(!paid(id,true)||d.progress!==100||!items('documents',id).some(x=>x.kind==='final')))throw Error('Pelunasan, dokumen final, dan progres 100% diperlukan.');await write('projects',d,id)});return}if(k==='payment-plan'){
  if(!admin()||!p||p.archived_at||p.status!=='Awaiting Payment'||!items('payments',id).every(y=>y.status==='Unpaid'&&!y.proof_path))throw Error('Skema hanya dapat diubah sebelum bukti pembayaran masuk.');
