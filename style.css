@@ -65,3 +65,21 @@ input[type=file]{max-width:100%;overflow:hidden}.dark .login{background:#191a29}
 @media print{.receipt-badge,.receipt-total,.receipt-logo{-webkit-print-color-adjust:exact;print-color-adjust:exact}.receipt-badge.is-verified{border-color:#16814b;color:#16814b}.receipt-settled .receipt-badge{font-size:20px}.receipt-status{margin-top:12px}}
 .password-wrap{position:relative;display:block;width:100%}.password-wrap input{padding-right:48px}.password-eye{position:absolute;right:4px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:40px;height:38px;border:0;background:transparent;color:var(--muted);cursor:pointer;border-radius:10px}.password-eye:hover{background:var(--line)}
 .settlement-reminder{margin-top:12px;background:#fff3dc;color:#704611;border:1px solid #edcf93;border-radius:16px;padding:16px;display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap}.settlement-reminder>div{flex:1;min-width:200px}.settlement-reminder strong{font-size:16px}.settlement-reminder p{margin-top:6px;line-height:1.6}.settlement-reminder .btn{flex-shrink:0}.client-reminder-project{margin:12px 0 18px}.client-reminder-project h3{overflow-wrap:anywhere}@media(max-width:480px){.settlement-reminder>div{min-width:0;flex-basis:100%}.settlement-reminder .btn{width:100%}}
+
+.receipt-qris {
+  margin-top: 16px;
+  padding: 12px;
+  border: 1px solid #dce0ea;
+  border-radius: 12px;
+  text-align: center;
+  break-inside: avoid;
+}
+.receipt-qris img {
+  display: block;
+  width: min(100%, 250px);
+  height: auto;
+  margin: 8px auto;
+}
+@media print {
+  .receipt-qris img { width: 46mm; max-width: 100%; }
+}
