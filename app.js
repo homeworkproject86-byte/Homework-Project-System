@@ -86,13 +86,13 @@ function canMarkReady(p){
  return admin()&&!p.archived_at&&['In Progress','Internal Review'].includes(p.status)&&paid(p.id)&&checklistFinished(p)&&qa.length>0&&qa.every(t=>t.done)&&items('documents',p.id).some(d=>d.kind==='final');
 }
 function settlementReminder(p){
- if(admin()||!deliveryReady(p)||paid(p.id,true))return '';
+ if(admin()||p.archived_at||!deliveryReady(p)||paid(p.id,true))return '';
  const bill=items('payments',p.id).find(x=>x.stage==='final'&&x.status!=='Verified');
  if(!bill)return '<div class="notice">File akhir terkunci sampai seluruh pembayaran terverifikasi. Hubungi Admin untuk memeriksa tagihan.</div>';
  const pending=bill.status==='Waiting Verification', rejected=bill.status==='Rejected';
- const title=pending?'Pelunasan sedang diverifikasi':rejected?'Pelunasan perlu diperbaiki':'Pekerjaan selesai, waktunya pelunasan';
- const msg=pending?'Terima kasih, bukti pelunasan Anda sudah diterima. Mohon tunggu pengecekan Admin agar file akhir dapat diakses.':rejected?'Bukti pelunasan belum valid. Periksa catatan Admin dan unggah kembali bukti yang sesuai.':'Halo! Pekerjaan Anda telah selesai. Mohon lakukan pelunasan sebesar '+money(bill.amount)+' dan unggah bukti transfer. File akhir dapat dibuka dan diunduh setelah pembayaran diverifikasi oleh Admin.';
- return '<section class="settlement-reminder"><div><strong>'+esc(title)+'</strong><p>'+esc(msg)+'</p>'+(rejected&&bill.reason?'<p>'+esc(bill.reason)+'</p>':'')+'</div>'+(!p.archived_at?button(pending?'Lihat status pembayaran':'Lihat invoice / pelunasan','project-pay:'+p.id,true):'')+'</section>';
+ const title=pending?'Pelunasan sedang diverifikasi':rejected?'Pelunasan perlu diperbaiki':'File final sudah siap diserahkan';
+ const msg=pending?'Terima kasih, bukti pelunasan Anda sudah diterima. Mohon tunggu pengecekan Admin agar file akhir dapat diakses.':rejected?'Bukti pelunasan belum valid. Periksa catatan Admin dan unggah kembali bukti yang sesuai.':'Lakukan pelunasan sebesar '+money(bill.amount)+' dan unggah bukti pembayaran. Admin akan memvalidasi pembayaran. Setelah valid, akses untuk membuka dan mengunduh file final akan tersedia.';
+ return '<section class="settlement-reminder"><div><strong>'+esc(title)+'</strong><p>'+esc(msg)+'</p>'+(rejected&&bill.reason?'<p>'+esc(bill.reason)+'</p>':'')+'</div>'+(!p.archived_at?button(pending?'Lihat status pembayaran':rejected?'Unggah ulang bukti pelunasan':'Lihat invoice / unggah bukti',pending?'project-pay:'+p.id:rejected?'proof:'+bill.id:'project-pay:'+p.id,true):'')+'</section>';
 }
 function workflowPanel(p){
  const initial=paid(p.id), full=paid(p.id,true), ready=deliveryReady(p), finished=checklistFinished(p);
@@ -122,11 +122,19 @@ function clientProjects(ps=activeProjects()){
  return '<article class="card client-project"><div class="row"><span class="bubble">'+icon('folder')+'</span>'+pill(p.status)+'</div><small class="muted">'+esc(p.category)+'</small><h3>'+esc(p.title)+'</h3><div class="row"><span>Progres pekerjaan</span><strong>'+Number(p.progress||0)+'%</strong></div>'+bar(p.progress)+'<div class="client-stage"><small>Tahapan saat ini</small><strong>'+esc(current)+'</strong><small>'+count+' dari '+steps.length+' tahap dicentang</small></div><div class="client-meta"><span>Deadline <b>'+esc(p.deadline||'—')+'</b></span><span>Total layanan <b>'+money(p.total)+'</b></span><span>Terbayar <b>'+money(verified)+'</b></span><span>Sisa pembayaran <b>'+money(Math.max(0,Number(p.total)-verified))+'</b></span></div><div class="toolbar">'+button('Lihat tracking','project:'+p.id,true)+(due&&!p.archived_at&&p.status!=='Cancelled'?button(due.status==='Waiting Verification'?'Lihat status verifikasi':'Bayar / upload bukti','project-pay:'+p.id):'')+'</div></article>';
  }).join('')+'</div>':empty('Belum ada proyek yang terdaftar atas akun Anda.');
 }
+function dashboardSettlementNotices(ps){
+ const notices=ps.map(p=>{
+  const reminder=settlementReminder(p);
+  return reminder?'<div class="client-reminder-project"><h3>'+esc(p.title)+'</h3>'+reminder+'</div>':'';
+ }).join('');
+ return notices?'<section aria-label="Pemberitahuan pelunasan">'+notices+'</section>':'';
+}
+
 function clientDashboard(){
  const ps=activeProjects(), bills=items('payments').filter(x=>ps.some(p=>p.id===x.project_id));
  const pending=bills.filter(x=>x.status==='Waiting Verification');
  const due=bills.filter(x=>['Unpaid','Rejected'].includes(x.status)&&ps.some(p=>p.id===x.project_id&&p.status!=='Cancelled'&&(x.stage==='initial'||['Ready for Delivery','Completed'].includes(p.status))));
- return head('Dashboard Client','Pantau layanan Homework Project, pembayaran dan progres Anda.',button('Muat ulang','refresh'))+'<div class="hero client-hero"><h2>Halo, '+esc(me.name.split(' ')[0])+'! 👋</h2><p>Semua proyek yang Anda pesan, dalam satu tempat.</p></div><div class="grid client-metrics">'+metric('Proyek saya',ps.length,'folder')+metric('Dalam pengerjaan',ps.filter(p=>['In Progress','Internal Review','Ready for Delivery'].includes(p.status)).length,'clock')+metric('Menunggu verifikasi',pending.length,'check')+metric('Tagihan aktif',money(due.reduce((a,x)=>a+Number(x.amount),0)),'money')+'</div>'+(pending.length?'<div class="notice">Bukti pembayaran sedang diperiksa manual oleh Admin melalui rekening bank. Proyek dimulai setelah pembayaran awal valid.</div>':'')+'<div class="row section"><h2>Proyek yang saya beli</h2></div>'+ps.filter(p=>deliveryReady(p)&&!paid(p.id,true)).map(p=>'<div class="client-reminder-project"><h3>'+esc(p.title)+'</h3>'+settlementReminder(p)+'</div>').join('')+clientProjects(ps)+'<div class="row section"><h2>Invoice & pembayaran</h2></div><div class="card">'+payments()+'</div>';
+ return head('Dashboard Client','Pantau layanan Homework Project, pembayaran dan progres Anda.',button('Muat ulang','refresh'))+'<div class="hero client-hero"><h2>Halo, '+esc(me.name.split(' ')[0])+'! 👋</h2><p>Semua proyek yang Anda pesan, dalam satu tempat.</p></div>'+dashboardSettlementNotices(ps)+'<div class="grid client-metrics">'+metric('Proyek saya',ps.length,'folder')+metric('Dalam pengerjaan',ps.filter(p=>['In Progress','Internal Review','Ready for Delivery'].includes(p.status)).length,'clock')+metric('Menunggu verifikasi',pending.length,'check')+metric('Tagihan aktif',money(due.reduce((a,x)=>a+Number(x.amount),0)),'money')+'</div>'+(pending.length?'<div class="notice">Bukti pembayaran sedang diperiksa manual oleh Admin melalui rekening bank. Proyek dimulai setelah pembayaran awal valid.</div>':'')+'<div class="row section"><h2>Proyek yang saya beli</h2></div>'+clientProjects(ps)+'<div class="row section"><h2>Invoice & pembayaran</h2></div><div class="card">'+payments()+'</div>';
 }
 function dashboard(){let ps=activeProjects(), pays=items('payments');return head('Dashboard','Ringkasan proyek dan aktivitas Anda.')+'<div class="hero"><h2>Halo, '+esc(me.name.split(' ')[0])+'! 👋</h2><p>Kelola dokumen, pembayaran, dan progres dalam satu workspace.</p></div><div class="grid">'+metric('Total proyek',ps.length,'folder')+metric('Dalam proses',ps.filter(p=>p.status==='In Progress').length,'clock')+metric('Selesai',ps.filter(p=>p.status==='Completed').length,'check')+metric('Pembayaran terverifikasi',money(pays.filter(p=>p.status==='Verified').reduce((a,b)=>a+b.amount,0)),'money')+'</div><div class="split"><div class="card"><div class="row"><h3>Proyek terbaru</h3>'+ (admin()?button('+ Proyek','new-project',true):'')+'</div>'+projectTable(ps.slice(0,5))+'</div><div class="card"><h3>Distribusi layanan</h3>'+cat.map(c=>'<div class="line"><div class="row"><span>'+c+'</span><strong>'+ps.filter(p=>p.category===c).length+'</strong></div>'+bar(ps.length?ps.filter(p=>p.category===c).length/ps.length*100:0)+'</div>').join('')+'</div></div>'}
 function clientList(q=''){
@@ -273,7 +281,7 @@ async function action(a){let [k,...rest]=a.split(':'),id=rest.join(':'),p=projec
  selected=id;tab='Overview';
  });return;
 }if(k==='upload'){modal('Upload dokumen',select('kind','Visibilitas',admin()?(paid(id)?[['source','Dokumen sumber'],['internal','Internal'],['shared','Dibagikan'],['final','Final — terkunci']]:[['source','Dokumen sumber']]):[['source','Dokumen sumber']])+input('file','File','file'),async d=>{let path=await upload(d.file,id,d.kind),version=1+Math.max(0,...items('documents',id).filter(x=>x.name===d.file.name&&x.kind===d.kind).map(x=>x.version));await write('documents',{project_id:id,name:d.file.name,path,kind:d.kind,version,uploader:me.id})});return}if(k==='download'){if(!live){toast('Mode demo tidak menyimpan isi file.');return}let d=await req('/storage/v1/object/sign/academic-private/'+id,{method:'POST',body:JSON.stringify({expiresIn:60})});const link=document.createElement('a');link.href=cfg.url.replace(/\/$/,'')+(d.signedURL.startsWith('/storage/v1')?'':'/storage/v1')+d.signedURL;link.target='_blank';link.rel='noopener';link.click();return}if(k==='revision'){modal('Permintaan revisi',input('title','Detail revisi')+(admin()?select('category','Kategori',['Minor','Medium','Mayor']):''),async d=>write('revisions',{project_id:id,title:d.title,category:d.category||'Pending',status:'Pending'}));return}if(k==='rev-edit'){let r=db.revisions.find(x=>x.id===id);modal('Update revisi',select('category','Kategori',['Minor','Medium','Mayor'],r.category)+select('status','Status',['Pending','In Progress','Review','Completed'],r.status),async d=>write('revisions',d,id));return}if(k==='message'){modal('Kirim pesan',area('body','Pesan'),async d=>{if(!d.body.trim())throw Error('Pesan wajib diisi.');await write('messages',{project_id:id,sender:me.id,body:d.body})});return}if(k==='task'){modal('Checklist baru',input('title','Judul')+select('kind','Jenis',['task','qa'])+select('assignee','PIC',db.profiles.filter(x=>x.role==='admin').map(x=>[x.id,x.name]))+input('deadline','Deadline','date','',false),async d=>write('tasks',{project_id:id,...d,deadline:d.deadline||null,done:false}));return}if(k==='task-toggle'){let t=db.tasks.find(x=>x.id===id);await write('tasks',{done:!t.done},id);render()}}
-root.addEventListener('click',async e=>{let b=e.target.closest('button');if(!b)return;try{if(b.dataset.group){const group=b.dataset.group;const opened=b.getAttribute('aria-expanded')!=='true';openGroups[group]=opened;b.setAttribute('aria-expanded',String(opened));b.querySelector('.chevron').textContent=opened?'−':'+';b.nextElementSibling.hidden=!opened;return}if(b.dataset.page){page=b.dataset.page;selected=null;render()}else if(b.dataset.tab){tab=b.dataset.tab;render()}else if(b.dataset.action?.startsWith('demo-')){session={id:b.dataset.action};sessionStorage.setItem('ak-session',JSON.stringify(session));await load();render()}else if(b.dataset.action)await action(b.dataset.action)}catch(x){toast(x.message)}});
+root.addEventListener('click',async e=>{let b=e.target.closest('button');if(!b)return;try{if(b.dataset.group){const group=b.dataset.group;const opened=b.getAttribute('aria-expanded')!=='true';openGroups[group]=opened;b.setAttribute('aria-expanded',String(opened));b.querySelector('.chevron').textContent=opened?'−':'+';b.nextElementSibling.hidden=!opened;return}if(b.dataset.page){page=b.dataset.page;selected=null;render();void refreshClientDashboard()}else if(b.dataset.tab){tab=b.dataset.tab;render()}else if(b.dataset.action?.startsWith('demo-')){session={id:b.dataset.action};sessionStorage.setItem('ak-session',JSON.stringify(session));await load();render()}else if(b.dataset.action)await action(b.dataset.action)}catch(x){toast(x.message)}});
 root.addEventListener('change',async e=>{
  const box=e.target.closest('input[data-stage]');
  if(!box)return;
@@ -289,4 +297,38 @@ root.addEventListener('change',async e=>{
 });
 root.addEventListener('input',e=>{if(e.target.id==='client-search'){$('#client-results').innerHTML=clientList(e.target.value);return}if(e.target.id==='search'){let ps=listForPage().filter(p=>[p.title,p.category,p.status,p.description,p.priority,person(p.pic_id)].join(' ').toLowerCase().includes(e.target.value.toLowerCase()));$('#results').innerHTML=['Kelola Proyek','Arsip Proyek','Arsip Saya'].includes(page)?manageTable(ps):projectTable(ps)}});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&$('.sidebar.open'))setDrawer(false)});
+let refreshingClientDashboard = false;
+
+function clientDashboardVisible(){
+ return live && session && me?.role === 'client' && page === 'Dashboard'
+   && !selected && !document.hidden && !$('.modal') && !$('.sidebar.open');
+}
+
+async function refreshClientDashboard(){
+ if(refreshingClientDashboard || !clientDashboardVisible()) return;
+ const previousSession = session;
+ const previousData = db;
+ refreshingClientDashboard = true;
+ try {
+  const [updatedProjects, updatedPayments, updatedDocuments] = await Promise.all([
+   req('/rest/v1/projects?select=*', {cache:'no-store'}),
+   req('/rest/v1/payments?select=*', {cache:'no-store'}),
+   req('/rest/v1/documents?select=*', {cache:'no-store'})
+  ]);
+  if(!clientDashboardVisible() || session !== previousSession || db !== previousData) return;
+  const next = {projects: updatedProjects, payments: updatedPayments, documents: updatedDocuments};
+  if(Object.keys(next).every(key => JSON.stringify(next[key]) === JSON.stringify(db[key]))) return;
+  db = {...db, ...next};
+  render();
+ } catch (error) {
+  console.debug('Pembaruan Dashboard Client gagal.', error.message);
+ } finally {
+  refreshingClientDashboard = false;
+ }
+}
+
+window.addEventListener('focus', refreshClientDashboard);
+document.addEventListener('visibilitychange', refreshClientDashboard);
+if(live) window.setInterval(refreshClientDashboard, 30000);
+
 (async()=>{try{if(session){await load();render()}else login()}catch(e){sessionStorage.removeItem('ak-session');session=null;login();toast(e.message)}})();
