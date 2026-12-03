@@ -42,7 +42,7 @@ const tables=['profiles','projects','payments','documents','revisions','messages
 async function load(){if(live){const data=await Promise.all(tables.map(t=>req('/rest/v1/'+t+'?select=*',{cache:'no-store'})));db=Object.fromEntries(tables.map((t,i)=>[t,data[i]]));me=db.profiles.find(p=>p.id===session.user.id);if(!me)throw Error('Profil belum tersedia. Jalankan schema.sql dahulu.')}else{db=JSON.parse(localStorage.getItem('ak-demo')||'null')||seed();me=db.profiles.find(p=>p.id===session.id)}}
 const admin=()=>me?.role==='admin', projects=()=>db.projects.filter(p=>admin()||p.client_id===me.id), belongs=p=>projects().some(x=>x.id===p), items=(t,p)=>db[t].filter(x=>p?x.project_id===p:belongs(x.project_id)), paid=(p,full=false)=>{const a=items('payments',p);return a.some(x=>x.stage==='initial'&&x.status==='Verified')&&(!full||(a.every(x=>x.status==='Verified')&&a.reduce((sum,x)=>sum+Number(x.amount),0)===Number(db.projects.find(x=>x.id===p)?.total)))}, person=id=>db.profiles.find(p=>p.id===id)?.name||'—';
 function save(){localStorage.setItem('ak-demo',JSON.stringify(db))}
-async function write(t,row,id,expectedProof){if(!live&&t==='projects'&&id&&row.completed_steps!==undefined){const n=stages[db.projects.find(x=>x.id===id).category].length;row.progress=Math.round(row.completed_steps*100/n);row.stage=Math.min(row.completed_steps,n-1)}if(live){const result=await req('/rest/v1/'+t+(id?'?id=eq.'+encodeURIComponent(id)+(expectedProof?'&proof_path=eq.'+encodeURIComponent(expectedProof)+'&status=eq.Waiting%20Verification':''):''),{method:id?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(row)});if(!Array.isArray(result)||!result.length)throw Error('Perubahan tidak tersimpan. Periksa hak akses dan data.')}else{if(id){const target=db[t].find(x=>x.id===id);Object.assign(target,row);if(t==='payments'&&row.status==='Verified'&&target.stage==='initial'){const project=db.projects.find(p=>p.id===target.project_id);if(project?.status==='Awaiting Payment'&&!project.archived_at)project.status='In Progress';}}else{row.id=row.id||uuid();row.created_at=new Date().toISOString();db[t].push(row);if(t==='projects'){const initial=initialInvoiceAmount(row.total,row.payment_mode,row.payment_mode_value);db.payments.push({id:uuid(),project_id:row.id,stage:'initial',amount:initial,status:'Unpaid'});if(initial<row.total)db.payments.push({id:uuid(),project_id:row.id,stage:'final',amount:row.total-initial,status:'Unpaid'})}}db.activity.push({id:uuid(),project_id:row.project_id||id||row.id,description:t+' · '+(id?'UPDATE':'INSERT'),actor:me.id,created_at:new Date().toISOString()});save()}await load()}
+async function write(t,row,id,expectedProof){if(!live&&t==='projects'&&id&&row.completed_steps!==undefined){const n=projectSteps(db.projects.find(x=>x.id===id)).length;row.progress=Math.round(row.completed_steps*100/n);row.stage=Math.min(row.completed_steps,n-1,12)}if(live){const result=await req('/rest/v1/'+t+(id?'?id=eq.'+encodeURIComponent(id)+(expectedProof?'&proof_path=eq.'+encodeURIComponent(expectedProof)+'&status=eq.Waiting%20Verification':''):''),{method:id?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(row)});if(!Array.isArray(result)||!result.length)throw Error('Perubahan tidak tersimpan. Periksa hak akses dan data.')}else{if(id){const target=db[t].find(x=>x.id===id);Object.assign(target,row);if(t==='payments'&&row.status==='Verified'&&target.stage==='initial'){const project=db.projects.find(p=>p.id===target.project_id);if(project?.status==='Awaiting Payment'&&!project.archived_at)project.status='In Progress';}}else{row.id=row.id||uuid();row.created_at=new Date().toISOString();db[t].push(row);if(t==='projects'){const initial=initialInvoiceAmount(row.total,row.payment_mode,row.payment_mode_value);db.payments.push({id:uuid(),project_id:row.id,stage:'initial',amount:initial,status:'Unpaid'});if(initial<row.total)db.payments.push({id:uuid(),project_id:row.id,stage:'final',amount:row.total-initial,status:'Unpaid'})}}db.activity.push({id:uuid(),project_id:row.project_id||id||row.id,description:t+' · '+(id?'UPDATE':'INSERT'),actor:me.id,created_at:new Date().toISOString()});save()}await load()}
 function pill(s){return '<span class="pill '+(['Completed','Verified'].includes(s)?'good':/Awaiting|Unpaid|Waiting|Rejected/.test(s)?'warn':'')+'">'+esc(s)+'</span>'}
 const bar=p=>'<div class="bar"><i style="width:'+Math.min(100,Math.max(0,Number(p)||0))+'%"></i></div>';
 const empty=m=>'<div class="empty">'+esc(m)+'</div>';
@@ -73,14 +73,83 @@ function nextStatuses(p){
  if(p.archived_at)return [p.status];
  return [p.status,...(transitions[p.status]||[]).filter(x=>paid(p.id)||['Awaiting Payment','On Hold','Cancelled'].includes(x))];
 }
-function stageChecklist(p){
- const steps=stages[p.category]||[];
- const count=p.completed_steps??0;
- const editable=admin()&&paid(p.id)&&!p.archived_at&&['In Progress','Internal Review'].includes(p.status);
- return '<section class="stage-checklist"><div class="row"><h3>Checklist tahapan pekerjaan</h3><strong>'+count+' / '+steps.length+' selesai</strong></div>'+(p.completed_steps==null&&p.progress>0?'<p class="notice">Progres lama tercatat '+p.progress+'%. '+(p.status==='Completed'?'Riwayat centang per tahap belum tersedia.':'Centang tahapan aktual untuk mulai menggunakan checklist.')+'</p>':'')+'<div class="stage-items">'+steps.map((label,i)=>'<label class="stage-item '+(i<count?'done':'')+'"><input type="checkbox" data-stage="'+i+'" data-project="'+esc(p.id)+'" '+(i<count?'checked':'')+' '+(editable&&(i===count||i===count-1)?'':'disabled')+'><span><strong>'+esc(label)+'</strong><small>'+(i<count?'Selesai':i===count?'Tahapan berikutnya':'Menunggu tahapan sebelumnya')+'</small></span></label>').join('')+'</div>'+(!editable?'<p class="muted">Checklist dapat diperbarui oleh admin ketika proyek sedang dikerjakan atau dalam review internal.</p>':'<p class="muted">Centang secara berurutan. Untuk koreksi, hapus centang terakhir terlebih dahulu.</p>')+'</section>';
+function projectSteps(project){
+ return project.checklist_tasks ?? stages[project.category] ?? [];
 }
+
+function canEditChecklist(project){
+ return admin() && project && !project.archived_at && paid(project.id)
+   && ['In Progress','Internal Review'].includes(project.status);
+}
+
+function stageChecklist(p){
+ const steps = projectSteps(p);
+ const count = p.completed_steps ?? 0;
+ const editable = canEditChecklist(p);
+ const add = editable && steps.length < 100 ? button('+ Tambah Task','checklist-add:'+p.id,true) : '';
+ const legacy = p.completed_steps==null && p.progress>0
+  ? '<p class="notice">Progres tercatat '+p.progress+'%. Riwayat centang belum tersedia.</p>' : '';
+ const rows = steps.map((label,i)=>{
+  const done = i < count;
+  const first = done ? 0 : count;
+  const last = done ? count-1 : steps.length-1;
+  const controls = editable ? '<div class="checklist-controls">'
+   +button('↑','checklist-move:'+p.id+':'+i+':'+(i-1)).replace('<button ','<button aria-label="Pindah ke atas" '+(i===first?'disabled ':''))
+   +button('↓','checklist-move:'+p.id+':'+i+':'+(i+1)).replace('<button ','<button aria-label="Pindah ke bawah" '+(i===last?'disabled ':''))
+   +'</div>' : '';
+  const handle = editable && first<last
+   ? '<span class="checklist-drag" draggable="true" title="Seret untuk mengatur urutan" aria-hidden="true">⠿</span>' : '';
+  return '<div class="stage-item '+(done?'done':'')+'" data-checklist-row="'+i+'" data-project="'+esc(p.id)+'">'+handle
+   +'<label class="checklist-stage-label"><input type="checkbox" data-stage="'+i+'" data-project="'+esc(p.id)+'" '
+   +(done?'checked ':'')+(editable&&(i===count||i===count-1)?'':'disabled')+'>'
+   +'<span><strong>'+esc(label)+'</strong><small>'+(done?'Selesai':i===count?'Tahapan berikutnya':'Menunggu tahapan sebelumnya')+'</small></span></label>'
+   +controls+'</div>';
+ }).join('');
+ const hint = editable
+  ? 'Seret task atau gunakan tombol panah dalam kelompok yang sama. Centang task secara berurutan.'
+  : 'Checklist diperbarui oleh Admin saat proyek dikerjakan atau dalam review internal.';
+ return '<section class="stage-checklist"><div class="row"><h3>Checklist tahapan pekerjaan</h3><div class="row">'
+  +'<strong>'+count+' / '+steps.length+' selesai</strong>'+add+'</div></div>'+legacy
+  +'<div class="stage-items">'+rows+'</div><p class="muted">'+hint+'</p></section>';
+}
+
+let checklistSaving = false;
+async function saveProjectChecklist(project, updatedSteps, updatedCount){
+ if(!canEditChecklist(project))throw Error('Checklist terkunci.');
+ if(checklistSaving)throw Error('Tunggu hingga perubahan sebelumnya tersimpan.');
+ const expectedSteps = projectSteps(project);
+ const count = project.completed_steps ?? 0;
+ checklistSaving = true;
+ try{
+  if(live){
+   await req('/rest/v1/rpc/edit_project_checklist',{method:'POST',body:JSON.stringify({
+    pid:project.id,expected_tasks:expectedSteps,expected_completed:count,
+    replacement_tasks:updatedSteps,replacement_completed:updatedCount
+   })});
+   await load();
+  }else{
+   Object.assign(project,{checklist_tasks:updatedSteps,completed_steps:updatedCount,
+    progress:Math.round(updatedCount*100/updatedSteps.length),stage:Math.min(updatedCount,updatedSteps.length-1,12)});
+   save();
+  }
+ }finally{checklistSaving=false;}
+}
+
+async function moveChecklistTask(project, from, to){
+ if(!canEditChecklist(project))throw Error('Checklist terkunci.');
+ const steps = projectSteps(project);
+ const count = project.completed_steps ?? 0;
+ if(!Number.isInteger(from)||!Number.isInteger(to)||from<0||to<0||from>=steps.length||to>=steps.length) return;
+ if(from===to)return;
+ if((from<count)!==(to<count))throw Error('Pindahkan task dalam kelompok yang sama agar centang tetap sesuai.');
+ const reordered = [...steps];
+ reordered.splice(to,0,reordered.splice(from,1)[0]);
+ await saveProjectChecklist(project,reordered,count);
+ render();toast('Urutan task disimpan.');
+}
+
 function deliveryReady(p){return ['Ready for Delivery','Completed'].includes(p.status)}
-function checklistFinished(p){const n=(stages[p.category]||[]).length;return n>0&&p.completed_steps===n&&Number(p.progress)===100}
+function checklistFinished(p){const n=projectSteps(p).length;return n>0&&p.completed_steps===n&&Number(p.progress)===100}
 function deliveryRequirements(p){
  const qa = items('tasks',p.id).filter(task=>task.kind==='qa');
  return {
@@ -149,7 +218,7 @@ function normalizeInfo(d){d.title=d.title.trim();if(!d.title)throw Error('Nama p
 function metric(label,val,i){return '<div class="card metric"><span class="bubble">'+icon(i)+'</span><strong>'+esc(val)+'</strong><span class="muted">'+esc(label)+'</span></div>'}
 function clientProjects(ps=activeProjects()){
  return ps.length?'<div class="client-project-grid">'+ps.map(p=>{
- const steps=stages[p.category]||[],count=p.completed_steps??0;
+ const steps=projectSteps(p),count=p.completed_steps??0;
  const current=!paid(p.id)?'Menunggu pembayaran awal':p.completed_steps==null&&p.progress>0?'Progres lama — detail checklist belum tersedia':count===steps.length?'Semua tahapan pekerjaan selesai':steps[count]||'Belum ada tahapan';
  const bills=items('payments',p.id), verified=bills.filter(x=>x.status==='Verified').reduce((a,x)=>a+Number(x.amount),0);
  const due=bills.find(x=>x.status!=='Verified'&&(x.stage==='initial'||['Ready for Delivery','Completed'].includes(p.status)));
@@ -357,6 +426,23 @@ async function action(a){let [k,...rest]=a.split(':'),id=rest.join(':'),p=projec
  });
  bindPaymentFields(dialog);
  return;
+}if(k==='checklist-add'){
+ if(!canEditChecklist(p))throw Error('Checklist terkunci.');
+ modal('Tambah Task','<label class="field">Nama task<input name="title" maxlength="150" required></label>',async d=>{
+  const current=projects().find(project=>project.id===id);
+  if(!canEditChecklist(current))throw Error('Checklist terkunci.');
+  const steps=projectSteps(current);
+  const title=d.title.trim();
+  if(!title||Array.from(title).length>150)throw Error('Nama task harus berisi 1 sampai 150 karakter.');
+  if(steps.length>=100)throw Error('Maksimal 100 task per proyek.');
+  if(steps.includes(title))throw Error('Nama task sudah digunakan.');
+  await saveProjectChecklist(current,[...steps,title],current.completed_steps??0);
+ });
+ return;
+}if(k==='checklist-move'){
+ const [projectId,from,to]=rest;
+ await moveChecklistTask(projects().find(project=>project.id===projectId),Number(from),Number(to));
+ return;
 }if(k==='delivery-qa'){
  if(!admin()||!p)throw Error('Aksi ini hanya untuk Admin.');
  selected=id;tab='Tasks & QA';render();return;
@@ -390,7 +476,7 @@ async function action(a){let [k,...rest]=a.split(':'),id=rest.join(':'),p=projec
   }
   selected=id;tab='Overview';
  });return;
-}if(k==='edit-project'){if(!p||p.archived_at||['Completed','Cancelled'].includes(p.status))throw Error('Proyek tidak dapat diubah.');modal('Update progres',select('status','Status berikutnya',nextStatuses(p),p.status)+input('deadline','Deadline','date',p.deadline||'',false)+area('notes','Catatan',p.notes),async d=>{d.progress=p.progress;d.stage=p.stage||0;d.deadline=d.deadline||null;if(!nextStatuses(p).includes(d.status))throw Error('Perubahan status tidak sesuai alur.');if(!paid(id)&&(d.progress>0||d.stage>0))throw Error('Pembayaran awal belum terverifikasi.');if(['Ready for Delivery','Completed'].includes(d.status)){const qa=items('tasks',id).filter(t=>t.kind==='qa');if(p.completed_steps!==stages[p.category].length||d.progress!==100||!qa.length||qa.some(t=>!t.done)||!items('documents',id).some(x=>x.kind==='final'))throw Error('Progres 100%, checklist QA selesai dan dokumen final diperlukan.');}if(d.status==='Completed'&&(!paid(id,true)||d.progress!==100||!items('documents',id).some(x=>x.kind==='final')))throw Error('Pelunasan, dokumen final, dan progres 100% diperlukan.');await write('projects',d,id)});return}if(k==='payment-plan'){
+}if(k==='edit-project'){if(!p||p.archived_at||['Completed','Cancelled'].includes(p.status))throw Error('Proyek tidak dapat diubah.');modal('Update progres',select('status','Status berikutnya',nextStatuses(p),p.status)+input('deadline','Deadline','date',p.deadline||'',false)+area('notes','Catatan',p.notes),async d=>{d.progress=p.progress;d.stage=p.stage||0;d.deadline=d.deadline||null;if(!nextStatuses(p).includes(d.status))throw Error('Perubahan status tidak sesuai alur.');if(!paid(id)&&(d.progress>0||d.stage>0))throw Error('Pembayaran awal belum terverifikasi.');if(['Ready for Delivery','Completed'].includes(d.status)){const qa=items('tasks',id).filter(t=>t.kind==='qa');if(p.completed_steps!==projectSteps(p).length||d.progress!==100||!qa.length||qa.some(t=>!t.done)||!items('documents',id).some(x=>x.kind==='final'))throw Error('Progres 100%, checklist QA selesai dan dokumen final diperlukan.');}if(d.status==='Completed'&&(!paid(id,true)||d.progress!==100||!items('documents',id).some(x=>x.kind==='final')))throw Error('Pelunasan, dokumen final, dan progres 100% diperlukan.');await write('projects',d,id)});return}if(k==='payment-plan'){
  if(!admin()||!p||p.archived_at||p.status!=='Awaiting Payment'||!items('payments',id).every(y=>y.status==='Unpaid'&&!y.proof_path))throw Error('Skema hanya dapat diubah sebelum bukti pembayaran masuk.');
  const dialog=modal('Kelola skema invoice',paymentFields(p.payment_mode||'full',p.payment_mode_value),async d=>{
   const initial=initialInvoiceAmount(p.total,d.payment_mode,d.payment_mode_value);
@@ -464,6 +550,45 @@ async function action(a){let [k,...rest]=a.split(':'),id=rest.join(':'),p=projec
  });return;
 }if(k==='upload'){modal('Upload dokumen',select('kind','Visibilitas',admin()?(paid(id)?[['source','Dokumen sumber'],['internal','Internal'],['shared','Dibagikan'],['final','Final — terkunci']]:[['source','Dokumen sumber']]):[['source','Dokumen sumber']])+input('file','File','file'),async d=>{let path=await upload(d.file,id,d.kind),version=1+Math.max(0,...items('documents',id).filter(x=>x.name===d.file.name&&x.kind===d.kind).map(x=>x.version));await write('documents',{project_id:id,name:d.file.name,path,kind:d.kind,version,uploader:me.id})});return}if(k==='download'){if(!live){toast('Mode demo tidak menyimpan isi file.');return}let d=await req('/storage/v1/object/sign/academic-private/'+id,{method:'POST',body:JSON.stringify({expiresIn:60})});const link=document.createElement('a');link.href=cfg.url.replace(/\/$/,'')+(d.signedURL.startsWith('/storage/v1')?'':'/storage/v1')+d.signedURL;link.target='_blank';link.rel='noopener';link.click();return}if(k==='revision'){modal('Permintaan revisi',input('title','Detail revisi')+(admin()?select('category','Kategori',['Minor','Medium','Mayor']):''),async d=>write('revisions',{project_id:id,title:d.title,category:d.category||'Pending',status:'Pending'}));return}if(k==='rev-edit'){let r=db.revisions.find(x=>x.id===id);modal('Update revisi',select('category','Kategori',['Minor','Medium','Mayor'],r.category)+select('status','Status',['Pending','In Progress','Review','Completed'],r.status),async d=>write('revisions',d,id));return}if(k==='message'){modal('Kirim pesan',area('body','Pesan'),async d=>{if(!d.body.trim())throw Error('Pesan wajib diisi.');await write('messages',{project_id:id,sender:me.id,body:d.body})});return}if(k==='task'){modal('Checklist baru',input('title','Judul')+select('kind','Jenis',['task','qa'])+select('assignee','PIC',db.profiles.filter(x=>x.role==='admin').map(x=>[x.id,x.name]))+input('deadline','Deadline','date','',false),async d=>write('tasks',{project_id:id,...d,deadline:d.deadline||null,done:false}));return}if(k==='task-toggle'){let t=db.tasks.find(x=>x.id===id);await write('tasks',{done:!t.done},id);render()}}
 root.addEventListener('click',async e=>{let b=e.target.closest('button');if(!b)return;try{if(b.dataset.group){const group=b.dataset.group;const opened=b.getAttribute('aria-expanded')!=='true';openGroups[group]=opened;b.setAttribute('aria-expanded',String(opened));b.querySelector('.chevron').textContent=opened?'−':'+';b.nextElementSibling.hidden=!opened;return}if(b.dataset.page){page=b.dataset.page;selected=null;render();void refreshClientDelivery()}else if(b.dataset.tab){tab=b.dataset.tab;render()}else if(b.dataset.action?.startsWith('demo-')){session={id:b.dataset.action};sessionStorage.setItem('ak-session',JSON.stringify(session));await load();render()}else if(b.dataset.action)await action(b.dataset.action)}catch(x){toast(x.message)}});
+let checklistDrag = null;
+root.addEventListener('dragstart',event=>{
+ const handle=event.target.closest('.checklist-drag');
+ const row=handle?.closest('[data-checklist-row]');
+ if(!row||checklistSaving){if(handle)event.preventDefault();return;}
+ checklistDrag={project:row.dataset.project,from:Number(row.dataset.checklistRow)};
+ event.dataTransfer.effectAllowed='move';
+ event.dataTransfer.setData('text/plain',row.dataset.checklistRow);
+});
+function checklistDropRow(event){
+ const row=event.target.closest('[data-checklist-row]');
+ if(!row||!checklistDrag||row.dataset.project!==checklistDrag.project)return null;
+ const project=projects().find(p=>p.id===checklistDrag.project);
+ const count=project?.completed_steps??0;
+ return (checklistDrag.from<count)===(Number(row.dataset.checklistRow)<count)?row:null;
+}
+function clearChecklistDrag(){
+ checklistDrag=null;
+ root.querySelector('.checklist-drop-target')?.classList.remove('checklist-drop-target');
+}
+root.addEventListener('dragover',event=>{
+ const row=checklistDropRow(event);
+ root.querySelector('.checklist-drop-target')?.classList.remove('checklist-drop-target');
+ if(!row)return;
+ event.preventDefault();
+ event.dataTransfer.dropEffect='move';
+ row.classList.add('checklist-drop-target');
+});
+root.addEventListener('drop',async event=>{
+ const row=checklistDropRow(event);
+ if(!row)return;
+ event.preventDefault();
+ const {project,from}=checklistDrag;
+ clearChecklistDrag();
+ try{await moveChecklistTask(projects().find(p=>p.id===project),from,Number(row.dataset.checklistRow));}
+ catch(error){toast(error.message);}
+});
+root.addEventListener('dragend',clearChecklistDrag);
+
 root.addEventListener('change',async e=>{
  const box=e.target.closest('input[data-stage]');
  if(!box)return;
@@ -473,7 +598,7 @@ root.addEventListener('change',async e=>{
   if(!p||!admin()||!paid(p.id)||p.archived_at||!['In Progress','Internal Review'].includes(p.status))throw Error('Checklist terkunci.');
   if((box.checked&&i!==count)||(!box.checked&&i!==count-1))throw Error('Centang tahapan secara berurutan.');
   document.querySelectorAll('input[data-stage]').forEach(x=>x.disabled=true);
-  await write('projects',{completed_steps:count+(box.checked?1:-1)},p.id);
+  await saveProjectChecklist(p,projectSteps(p),count+(box.checked?1:-1));
   render();toast('Progres diperbarui.');
  }catch(err){render();toast(err.message);}
 });

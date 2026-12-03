@@ -83,3 +83,9 @@ input[type=file]{max-width:100%;overflow:hidden}.dark .login{background:#191a29}
 @media print {
   .receipt-qris img { width: 46mm; max-width: 100%; }
 }
+
+.checklist-stage-label{display:flex;align-items:center;gap:12px;flex:1;min-width:0}
+.checklist-drag{font-size:1.35rem;color:var(--muted);cursor:grab;user-select:none;padding:4px}
+.checklist-controls{display:flex;gap:4px}
+.checklist-controls .btn{padding:6px 9px;min-width:32px}
+.checklist-drop-target{outline:2px dashed #6156d9;outline-offset:2px}
