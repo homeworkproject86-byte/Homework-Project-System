@@ -42,7 +42,7 @@ const tables=['profiles','projects','payments','documents','revisions','messages
 async function load(){if(live){const data=await Promise.all(tables.map(t=>req('/rest/v1/'+t+'?select=*',{cache:'no-store'})));db=Object.fromEntries(tables.map((t,i)=>[t,data[i]]));me=db.profiles.find(p=>p.id===session.user.id);if(!me)throw Error('Profil belum tersedia. Jalankan schema.sql dahulu.')}else{db=JSON.parse(localStorage.getItem('ak-demo')||'null')||seed();me=db.profiles.find(p=>p.id===session.id)}}
 const admin=()=>me?.role==='admin', projects=()=>db.projects.filter(p=>admin()||p.client_id===me.id), belongs=p=>projects().some(x=>x.id===p), items=(t,p)=>db[t].filter(x=>p?x.project_id===p:belongs(x.project_id)), paid=(p,full=false)=>{const a=items('payments',p);return a.some(x=>x.stage==='initial'&&x.status==='Verified')&&(!full||(a.every(x=>x.status==='Verified')&&a.reduce((sum,x)=>sum+Number(x.amount),0)===Number(db.projects.find(x=>x.id===p)?.total)))}, person=id=>db.profiles.find(p=>p.id===id)?.name||'—';
 function save(){localStorage.setItem('ak-demo',JSON.stringify(db))}
-async function write(t,row,id,expectedProof){if(!live&&t==='projects'&&id&&row.completed_steps!==undefined){const n=stages[db.projects.find(x=>x.id===id).category].length;row.progress=Math.round(row.completed_steps*100/n);row.stage=Math.min(row.completed_steps,n-1)}if(live){const result=await req('/rest/v1/'+t+(id?'?id=eq.'+encodeURIComponent(id)+(expectedProof?'&proof_path=eq.'+encodeURIComponent(expectedProof)+'&status=eq.Waiting%20Verification':''):''),{method:id?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(row)});if(!Array.isArray(result)||!result.length)throw Error('Perubahan tidak tersimpan. Periksa hak akses dan data.')}else{if(id){const target=db[t].find(x=>x.id===id);Object.assign(target,row);if(t==='payments'&&row.status==='Verified'&&target.stage==='initial'){const project=db.projects.find(p=>p.id===target.project_id);if(project?.status==='Awaiting Payment'&&!project.archived_at)project.status='In Progress';}}else{row.id=row.id||uuid();row.created_at=new Date().toISOString();db[t].push(row);if(t==='projects'){const initial=initialInvoiceAmount(row.total,row.payment_mode);db.payments.push({id:uuid(),project_id:row.id,stage:'initial',amount:initial,status:'Unpaid'});if(initial<row.total)db.payments.push({id:uuid(),project_id:row.id,stage:'final',amount:row.total-initial,status:'Unpaid'})}}db.activity.push({id:uuid(),project_id:row.project_id||id||row.id,description:t+' · '+(id?'UPDATE':'INSERT'),actor:me.id,created_at:new Date().toISOString()});save()}await load()}
+async function write(t,row,id,expectedProof){if(!live&&t==='projects'&&id&&row.completed_steps!==undefined){const n=stages[db.projects.find(x=>x.id===id).category].length;row.progress=Math.round(row.completed_steps*100/n);row.stage=Math.min(row.completed_steps,n-1)}if(live){const result=await req('/rest/v1/'+t+(id?'?id=eq.'+encodeURIComponent(id)+(expectedProof?'&proof_path=eq.'+encodeURIComponent(expectedProof)+'&status=eq.Waiting%20Verification':''):''),{method:id?'PATCH':'POST',headers:{Prefer:'return=representation'},body:JSON.stringify(row)});if(!Array.isArray(result)||!result.length)throw Error('Perubahan tidak tersimpan. Periksa hak akses dan data.')}else{if(id){const target=db[t].find(x=>x.id===id);Object.assign(target,row);if(t==='payments'&&row.status==='Verified'&&target.stage==='initial'){const project=db.projects.find(p=>p.id===target.project_id);if(project?.status==='Awaiting Payment'&&!project.archived_at)project.status='In Progress';}}else{row.id=row.id||uuid();row.created_at=new Date().toISOString();db[t].push(row);if(t==='projects'){const initial=initialInvoiceAmount(row.total,row.payment_mode,row.payment_mode_value);db.payments.push({id:uuid(),project_id:row.id,stage:'initial',amount:initial,status:'Unpaid'});if(initial<row.total)db.payments.push({id:uuid(),project_id:row.id,stage:'final',amount:row.total-initial,status:'Unpaid'})}}db.activity.push({id:uuid(),project_id:row.project_id||id||row.id,description:t+' · '+(id?'UPDATE':'INSERT'),actor:me.id,created_at:new Date().toISOString()});save()}await load()}
 function pill(s){return '<span class="pill '+(['Completed','Verified'].includes(s)?'good':/Awaiting|Unpaid|Waiting|Rejected/.test(s)?'warn':'')+'">'+esc(s)+'</span>'}
 const bar=p=>'<div class="bar"><i style="width:'+Math.min(100,Math.max(0,Number(p)||0))+'%"></i></div>';
 const empty=m=>'<div class="empty">'+esc(m)+'</div>';
@@ -174,12 +174,82 @@ function dashboard(){let ps=activeProjects(), pays=items('payments');return head
 function clientList(q=''){
  return db.profiles.filter(x=>x.role==='client'&&[x.name,x.username,x.email].join(' ').toLowerCase().includes(q.toLowerCase())).map(x=>'<div class="line client-row"><div class="client-summary"><span class="avatar">'+esc(x.name[0]||'C')+'</span><div><strong>'+esc(x.name)+'</strong><br><small>'+esc(x.username?'@'+x.username:'Login dengan email')+'</small><br>'+esc(x.email)+'<br><small class="muted">'+projects().filter(p=>p.client_id===x.id).length+' proyek</small></div></div><div class="toolbar">'+button('Edit client','client-edit:'+x.id)+button('Reset password','client-password:'+x.id)+button('Lihat proyek','client-projects:'+x.id)+'</div></div>').join('')||empty('Tidak ada client.');
 }
-function initialInvoiceAmount(total,mode){return mode==='full'?Number(total):Math.ceil(Number(total)*(mode==='dp50'?.5:.6))}
+const paymentOptions = [
+ ['dp','DP 60% + pelunasan 40%'], ['dp50','DP 50% + pelunasan 50%'],
+ ['dp_percent','DP persentase (isi sendiri)'], ['dp_nominal','DP nominal (rupiah)'],
+ ['full','Bayar penuh 100%']
+];
+
+function initialInvoiceAmount(total, mode, enteredValue){
+ total=Number(total);
+ if(!Number.isSafeInteger(total)||total<1)throw Error('Total biaya harus berupa rupiah bulat.');
+ if(mode==='full')return total;
+ if(mode==='dp_nominal'){
+  const amount=Number(enteredValue);
+  if(!Number.isSafeInteger(amount)||amount<1||amount>=total)throw Error('Nominal DP harus berupa rupiah bulat dan kurang dari total biaya.');
+  return amount;
+ }
+ const percent=mode==='dp_percent'?String(enteredValue):mode==='dp50'?'50':'60';
+ if(!/^\d+(?:\.\d{1,2})?$/.test(percent)||Number(percent)<=0||Number(percent)>=100){
+  throw Error('Isi persentase DP antara 0,01 dan 99,99 dengan maksimal dua desimal.');
+ }
+ const points=Math.round(Number(percent)*100);
+ const amount=Number((BigInt(total)*BigInt(points)+9999n)/10000n);
+ if(mode==='dp_percent'&&amount>=total)throw Error('Hasil pembulatan DP harus menyisakan tagihan pelunasan.');
+ return amount;
+}
+
 function paymentLabel(x,p){
  if(x.stage==='initial'&&Number(x.amount)===Number(p.total))return 'Pembayaran penuh';
+ if(p.payment_mode==='dp_nominal')return x.stage==='initial'?'DP nominal':'Pelunasan';
+ if(p.payment_mode==='dp_percent'){
+  const percent=x.stage==='initial'?Number(p.payment_mode_value):100-Number(p.payment_mode_value);
+  return (x.stage==='initial'?'DP ':'Pelunasan ')+percent.toLocaleString('id-ID',{maximumFractionDigits:2})+'%';
+ }
  const isHalf=p.payment_mode==='dp50'||(!p.payment_mode&&Number(x.amount)===Math.ceil(Number(p.total)*.5));
  return x.stage==='initial'?'DP '+(isHalf?'50%':'60%'):'Pelunasan '+(isHalf?'50%':'40%');
 }
+
+function paymentFields(mode='dp', value=''){
+ return select('payment_mode','Skema pembayaran awal',paymentOptions,mode)
+  +'<label class="field" data-dp-field hidden><span data-dp-label></span>'
+  +'<input name="payment_mode_value" type="number" inputmode="decimal" value="'+esc(value??'')+'" disabled></label>'
+  +'<p class="notice" data-dp-preview aria-live="polite"></p>';
+}
+
+function bindPaymentFields(dialog, fixedTotal){
+ const form=dialog.querySelector('form');
+ const mode=form.elements.payment_mode;
+ const value=form.elements.payment_mode_value;
+ const totalField=form.elements.total;
+ const field=form.querySelector('[data-dp-field]');
+ const label=form.querySelector('[data-dp-label]');
+ const preview=form.querySelector('[data-dp-preview]');
+ function update(){
+  const nominal=mode.value==='dp_nominal';
+  const custom=nominal||mode.value==='dp_percent';
+  field.hidden=!custom;
+  field.style.display=custom?'':'none';
+  value.disabled=!custom;
+  value.required=custom;
+  label.textContent=nominal?'Nominal DP (Rp)':'Persentase DP (%)';
+  value.step=nominal?'1':'0.01';
+  value.min=nominal?'1':'0.01';
+  if(nominal)value.removeAttribute('max');else value.max='99.99';
+  const total=fixedTotal??totalField.value;
+  if(!Number(total)){preview.textContent='Isi total biaya untuk melihat DP dan pelunasan.';return;}
+  if(custom&&!value.value){preview.textContent='Isi nilai DP untuk melihat pelunasan.';return;}
+  try{
+   const initial=initialInvoiceAmount(total,mode.value,value.value);
+   preview.textContent='Pembayaran awal '+money(initial)+' · Pelunasan '+money(Number(total)-initial);
+  }catch(error){preview.textContent=error.message;}
+ }
+ mode.addEventListener('change',()=>{value.value='';update();});
+ value.addEventListener('input',update);
+ totalField?.addEventListener('input',update);
+ update();
+}
+
 function receiptQr(x, project){
  const active = x.stage === 'initial' || deliveryReady(project);
  const payable = x.status === 'Unpaid' || x.status === 'Rejected';
@@ -260,7 +330,7 @@ function docs(pid){
 function revisions(pid){return (pid&&paid(pid)?'<div class="toolbar">'+button('+ Ajukan revisi','revision:'+pid,true)+'</div>':'')+(items('revisions',pid).map(r=>'<div class="line row"><div><strong>'+esc(r.title)+'</strong><br><small>'+esc(r.category)+'</small></div>'+pill(r.status)+(admin()?button('Update','rev-edit:'+r.id):'')+'</div>').join('')||empty('Belum ada revisi.'))}
 function messages(pid){return (items('messages',pid).map(m=>'<div class="line"><strong>'+esc(person(m.sender))+'</strong><p style="white-space:pre-wrap">'+esc(m.body)+'</p></div>').join('')||empty('Belum ada pesan.'))+button('+ Kirim pesan','message:'+pid,true)}
 function tasks(pid){return (pid&&paid(pid)?button('+ Tambah checklist','task:'+pid,true):'')+(items('tasks',pid).map(t=>'<div class="line row"><span>'+esc(t.kind.toUpperCase())+' · '+esc(t.title)+' · '+esc(person(t.assignee))+' · '+esc(t.deadline||'—')+'</span>'+button(t.done?'Selesai ✓':'Tandai selesai','task-toggle:'+t.id)+'</div>').join('')||empty('Belum ada checklist.'))}
-function modal(title,fields,fn){const el=document.createElement('div');el.className='modal';el.innerHTML='<div class="card"><div class="row"><h2>'+esc(title)+'</h2><button class="btn" type="button" data-close>×</button></div><form>'+fields+'<div class="toolbar"><button class="btn primary">Simpan</button></div></form></div>';document.body.append(el);enablePasswordEyes(el);el.querySelector('[data-close]').onclick=()=>el.remove();el.querySelector('form').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button[type=submit],button:not([type])');b.disabled=true;try{await fn(Object.fromEntries(new FormData(e.target)));el.remove();render();toast('Berhasil disimpan.')}catch(x){toast(x.message);b.disabled=false}}}
+function modal(title,fields,fn){const el=document.createElement('div');el.className='modal';el.innerHTML='<div class="card"><div class="row"><h2>'+esc(title)+'</h2><button class="btn" type="button" data-close>×</button></div><form>'+fields+'<div class="toolbar"><button class="btn primary">Simpan</button></div></form></div>';document.body.append(el);enablePasswordEyes(el);el.querySelector('[data-close]').onclick=()=>el.remove();el.querySelector('form').onsubmit=async e=>{e.preventDefault();const b=e.target.querySelector('button[type=submit],button:not([type])');b.disabled=true;try{await fn(Object.fromEntries(new FormData(e.target)));el.remove();render();toast('Berhasil disimpan.')}catch(x){toast(x.message);b.disabled=false}};return el}
 const input=(n,l,type='text',v='',reqd=true)=>'<label class="field">'+l+'<input name="'+n+'" type="'+type+'" value="'+esc(v)+'" '+(reqd?'required':'')+(type==='number'?' min="1"':'')+'></label>';
 const select=(n,l,opts,v='')=>'<label class="field">'+l+'<select name="'+n+'">'+opts.map(o=>{let [a,b]=Array.isArray(o)?o:[o,o];return '<option value="'+esc(a)+'" '+(a===v?'selected':'')+'>'+esc(b)+'</option>'}).join('')+'</select></label>';
 const area=(n,l,v='')=>'<label class="field">'+l+'<textarea name="'+n+'">'+esc(v)+'</textarea></label>';
@@ -279,7 +349,15 @@ async function action(a){let [k,...rest]=a.split(':'),id=rest.join(':'),p=projec
    if(live)await req('/functions/v1/manage-clients',{method:'POST',body:JSON.stringify({action:'reset_password',id,password:d.password})});
    else toast('Mode demo tidak menyimpan password.');
  });return;
-}if(k==='new-client'){if(!admin())throw Error('Hanya Admin yang berwenang.');modal('Tambah Client',input('name','Nama lengkap')+input('username','Username').replace('required','required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{2,39}" autocomplete="off"')+input('email','Email','email')+input('password','Password awal','password').replace('required','required minlength="8" maxlength="128" autocomplete="new-password"')+input('confirm','Konfirmasi password','password').replace('required','required minlength="8" maxlength="128" autocomplete="new-password"')+'<p class="muted">Username 3–40 karakter. Password minimal 8 karakter. Role otomatis Client.</p>',async d=>{const name=d.name.trim(),username=d.username.trim().toLowerCase(),email=d.email.trim().toLowerCase();if(!name||! /^[a-z0-9][a-z0-9_.-]{2,39}$/.test(username))throw Error('Nama dan username valid wajib diisi.');if(d.password.length<8||d.password.length>128||d.password!==d.confirm)throw Error('Password minimal 8 karakter dan konfirmasi harus sama.');if(db.profiles.some(x=>x.username===username||x.email.toLowerCase()===email))throw Error('Username atau email sudah digunakan.');if(live){await req('/functions/v1/manage-clients',{method:'POST',body:JSON.stringify({action:'create',name,username,email,password:d.password})});await load()}else{db.profiles.push({id:uuid(),name,username,email,role:'client'});save();await load()}});return}if(k==='project-info'){if(!p||p.archived_at)throw Error('Pulihkan proyek terlebih dahulu.');modal('Edit informasi proyek',infoFields(p),async d=>write('projects',normalizeInfo(d),id));return}if(k==='archive'||k==='restore'){if(!p)throw Error('Proyek tidak ditemukan.');modal(k==='archive'?'Arsipkan proyek?':'Pulihkan proyek?', '<p class="section">'+esc(p.title)+' — '+(k==='archive'?'Proyek disembunyikan dari daftar aktif. Pembayaran, dokumen, dan riwayat tidak dihapus.':'Proyek kembali ke daftar aktif.')+'</p>',async()=>write('projects',{archived_at:k==='archive'?new Date().toISOString():null},id));return}if(k==='project'){selected=id;tab='Overview';render();void refreshClientDelivery();return}if(k==='back'){selected=null;render();return}if(k==='new-project'){modal('Proyek baru',infoFields()+select('client_id','Client',db.profiles.filter(x=>x.role==='client').map(x=>[x.id,x.name]))+select('category','Jenis layanan',cat)+input('total','Nilai layanan (Rp)','number')+select('payment_mode','Skema pembayaran',[['dp50','DP 50% + pelunasan 50%'],['dp','DP 60% + pelunasan 40%'],['full','Bayar penuh 100%']],'dp')+area('notes','Catatan'),async d=>write('projects',{...normalizeInfo(d),total:Number(d.total),status:'Awaiting Payment',progress:0,completed_steps:0}));return}if(k==='delivery-qa'){
+}if(k==='new-client'){if(!admin())throw Error('Hanya Admin yang berwenang.');modal('Tambah Client',input('name','Nama lengkap')+input('username','Username').replace('required','required pattern="[a-zA-Z0-9][a-zA-Z0-9_.-]{2,39}" autocomplete="off"')+input('email','Email','email')+input('password','Password awal','password').replace('required','required minlength="8" maxlength="128" autocomplete="new-password"')+input('confirm','Konfirmasi password','password').replace('required','required minlength="8" maxlength="128" autocomplete="new-password"')+'<p class="muted">Username 3–40 karakter. Password minimal 8 karakter. Role otomatis Client.</p>',async d=>{const name=d.name.trim(),username=d.username.trim().toLowerCase(),email=d.email.trim().toLowerCase();if(!name||! /^[a-z0-9][a-z0-9_.-]{2,39}$/.test(username))throw Error('Nama dan username valid wajib diisi.');if(d.password.length<8||d.password.length>128||d.password!==d.confirm)throw Error('Password minimal 8 karakter dan konfirmasi harus sama.');if(db.profiles.some(x=>x.username===username||x.email.toLowerCase()===email))throw Error('Username atau email sudah digunakan.');if(live){await req('/functions/v1/manage-clients',{method:'POST',body:JSON.stringify({action:'create',name,username,email,password:d.password})});await load()}else{db.profiles.push({id:uuid(),name,username,email,role:'client'});save();await load()}});return}if(k==='project-info'){if(!p||p.archived_at)throw Error('Pulihkan proyek terlebih dahulu.');modal('Edit informasi proyek',infoFields(p),async d=>write('projects',normalizeInfo(d),id));return}if(k==='archive'||k==='restore'){if(!p)throw Error('Proyek tidak ditemukan.');modal(k==='archive'?'Arsipkan proyek?':'Pulihkan proyek?', '<p class="section">'+esc(p.title)+' — '+(k==='archive'?'Proyek disembunyikan dari daftar aktif. Pembayaran, dokumen, dan riwayat tidak dihapus.':'Proyek kembali ke daftar aktif.')+'</p>',async()=>write('projects',{archived_at:k==='archive'?new Date().toISOString():null},id));return}if(k==='project'){selected=id;tab='Overview';render();void refreshClientDelivery();return}if(k==='back'){selected=null;render();return}if(k==='new-project'){
+ const dialog=modal('Proyek baru',infoFields()+select('client_id','Client',db.profiles.filter(x=>x.role==='client').map(x=>[x.id,x.name]))+select('category','Jenis layanan',cat)+input('total','Nilai layanan (Rp)','number')+paymentFields()+area('notes','Catatan'),async d=>{
+  initialInvoiceAmount(d.total,d.payment_mode,d.payment_mode_value);
+  await write('projects',{...normalizeInfo(d),total:Number(d.total),
+   payment_mode_value:d.payment_mode_value??null,status:'Awaiting Payment',progress:0,completed_steps:0});
+ });
+ bindPaymentFields(dialog);
+ return;
+}if(k==='delivery-qa'){
  if(!admin()||!p)throw Error('Aksi ini hanya untuk Admin.');
  selected=id;tab='Tasks & QA';render();return;
 }if(k==='mark-ready'){
@@ -314,10 +392,23 @@ async function action(a){let [k,...rest]=a.split(':'),id=rest.join(':'),p=projec
  });return;
 }if(k==='edit-project'){if(!p||p.archived_at||['Completed','Cancelled'].includes(p.status))throw Error('Proyek tidak dapat diubah.');modal('Update progres',select('status','Status berikutnya',nextStatuses(p),p.status)+input('deadline','Deadline','date',p.deadline||'',false)+area('notes','Catatan',p.notes),async d=>{d.progress=p.progress;d.stage=p.stage||0;d.deadline=d.deadline||null;if(!nextStatuses(p).includes(d.status))throw Error('Perubahan status tidak sesuai alur.');if(!paid(id)&&(d.progress>0||d.stage>0))throw Error('Pembayaran awal belum terverifikasi.');if(['Ready for Delivery','Completed'].includes(d.status)){const qa=items('tasks',id).filter(t=>t.kind==='qa');if(p.completed_steps!==stages[p.category].length||d.progress!==100||!qa.length||qa.some(t=>!t.done)||!items('documents',id).some(x=>x.kind==='final'))throw Error('Progres 100%, checklist QA selesai dan dokumen final diperlukan.');}if(d.status==='Completed'&&(!paid(id,true)||d.progress!==100||!items('documents',id).some(x=>x.kind==='final')))throw Error('Pelunasan, dokumen final, dan progres 100% diperlukan.');await write('projects',d,id)});return}if(k==='payment-plan'){
  if(!admin()||!p||p.archived_at||p.status!=='Awaiting Payment'||!items('payments',id).every(y=>y.status==='Unpaid'&&!y.proof_path))throw Error('Skema hanya dapat diubah sebelum bukti pembayaran masuk.');
- modal('Kelola skema invoice',select('mode','Pembayaran',[['dp50','DP 50% + pelunasan 50%'],['dp','DP 60% + pelunasan 40%'],['full','Bayar penuh 100%']],p.payment_mode||'full'),async d=>{
- if(live){await req('/rest/v1/rpc/set_payment_plan',{method:'POST',body:JSON.stringify({pid:id,mode:d.mode})});await load()}
- else{p.payment_mode=d.mode;const initial=initialInvoiceAmount(p.total,d.mode);db.payments=db.payments.filter(y=>y.project_id!==id);db.payments.push({id:uuid(),project_id:id,stage:'initial',amount:initial,status:'Unpaid',created_at:new Date().toISOString()});if(initial<p.total)db.payments.push({id:uuid(),project_id:id,stage:'final',amount:p.total-initial,status:'Unpaid',created_at:new Date().toISOString()});save();await load()}
- });return;
+ const dialog=modal('Kelola skema invoice',paymentFields(p.payment_mode||'full',p.payment_mode_value),async d=>{
+  const initial=initialInvoiceAmount(p.total,d.payment_mode,d.payment_mode_value);
+  const value=d.payment_mode_value??null;
+  if(live){
+   await req('/rest/v1/rpc/set_payment_plan_value',{method:'POST',body:JSON.stringify({pid:id,mode:d.payment_mode,entered_value:value})});
+  }else if(p.payment_mode!==d.payment_mode||Number(p.payment_mode_value)!==Number(value)){
+   Object.assign(p,{payment_mode:d.payment_mode,payment_mode_value:value});
+   db.payments=db.payments.filter(y=>y.project_id!==id);
+   const invoice={project_id:id,status:'Unpaid',created_at:new Date().toISOString()};
+   db.payments.push({...invoice,id:uuid(),stage:'initial',amount:initial});
+   if(initial<p.total)db.payments.push({...invoice,id:uuid(),stage:'final',amount:p.total-initial});
+   save();
+  }
+  await load();
+ });
+ bindPaymentFields(dialog,p.total);
+ return;
 }if(k==='invoice'){
  const x=db.payments.find(x=>x.id===id),project=x&&projects().find(p=>p.id===x.project_id);
  if(!x||!project)throw Error('Invoice tidak ditemukan.');
