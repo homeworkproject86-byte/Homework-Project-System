@@ -89,3 +89,23 @@ input[type=file]{max-width:100%;overflow:hidden}.dark .login{background:#191a29}
 .checklist-controls{display:flex;gap:4px}
 .checklist-controls .btn{padding:6px 9px;min-width:32px}
 .checklist-drop-target{outline:2px dashed #6156d9;outline-offset:2px}
+
+.brand-logo {
+  display: block;
+  flex: 0 0 64px;
+  width: 64px;
+  height: 64px;
+  object-fit: contain;
+  background: #fff;
+  border-radius: 12px;
+}
+.receipt-brand-logo {
+  display: block;
+  width: 100px;
+  height: 100px;
+  object-fit: contain;
+  margin: 0 auto 6px;
+}
+@media print {
+  .receipt-brand-logo { width: 23mm; height: 23mm; }
+}
